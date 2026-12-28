@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { getLocalStorage, setLocalStorage } from './utils';
 
-interface WatchlistItem {
+export interface WatchlistItem {
   id: string | number
   content_id: number
   content_type: 'movie' | 'tv'
@@ -51,6 +51,25 @@ const matchesItem = (
   item.content_id === contentId &&
   (contentType === undefined || item.content_type === contentType)
 
+// Incremented whenever the store is cleared/reset so an in-flight request for
+// the previous account can never write its data into the new session.
+let watchlistGeneration = 0
+
+const mapLocalWatchlist = (saved: any[]) => saved.map((item: any, i: number) => ({
+  id: `local-${i}`,
+  content_id: item.id || item.content_id,
+  // 'movie' was a blanket default that surfaced type-less TV entries as
+  // movies everywhere. Derive it the way the content components do
+  // (TMDB uses `title` for movies, `name` for TV).
+  content_type:
+    item.type || item.content_type || (item.title ? 'movie' : 'tv'),
+  title: item.title || '',
+  poster_path: item.poster || item.poster_path || null,
+  status: item.status || 'plan_to_watch',
+  added_at: item.addedAt || item.added_at || new Date().toISOString(),
+  updated_at: item.updated_at || new Date().toISOString(),
+}))
+
 export const useWatchlistStore = create<WatchlistStore>((set, get) => ({
   items: [],
   count: 0,
@@ -69,54 +88,38 @@ export const useWatchlistStore = create<WatchlistStore>((set, get) => ({
     // If already loading, don't double-fetch
     if (state.isLoading) return
 
+    const generation = watchlistGeneration
     set({ isLoading: true })
 
     try {
       if (isSignedIn) {
         const response = await fetch('/api/watchlist')
+        if (generation !== watchlistGeneration) return
         if (response.ok) {
           const data = await response.json()
+          if (generation !== watchlistGeneration) return
           const items = Array.isArray(data) ? data : []
           set({ items, count: items.length, lastFetched: Date.now(), isLoading: false })
           return
         }
+        // Signed-in requests must never fall back to guest localStorage (it
+        // can be stale or belong to another person). Session expiry (401/403)
+        // or a server error clears the account-scoped list instead.
+        set({ items: [], count: 0, lastFetched: 0, isLoading: false })
+        return
       }
 
-      // Fallback to localStorage
-      const saved = readLocalList<any>('watchLater')
-      const localItems = saved.map((item: any, i: number) => ({
-        id: `local-${i}`,
-        content_id: item.id || item.content_id,
-        // 'movie' was a blanket default that surfaced type-less TV entries as
-        // movies everywhere. Derive it the way the content components do
-        // (TMDB uses `title` for movies, `name` for TV).
-        content_type:
-          item.type || item.content_type || (item.title ? 'movie' : 'tv'),
-        title: item.title || '',
-        poster_path: item.poster || item.poster_path || null,
-        status: item.status || 'plan_to_watch',
-        added_at: item.addedAt || item.added_at || new Date().toISOString(),
-        updated_at: item.updated_at || new Date().toISOString(),
-      }))
+      const localItems = mapLocalWatchlist(readLocalList<any>('watchLater'))
+      if (generation !== watchlistGeneration) return
       set({ items: localItems, count: localItems.length, lastFetched: Date.now(), isLoading: false })
     } catch (error) {
       console.error('Error fetching watchlist:', error)
-      // Try localStorage as last resort
-      const saved = readLocalList<any>('watchLater')
-      const localItems = saved.map((item: any, i: number) => ({
-        id: `local-${i}`,
-        content_id: item.id || item.content_id,
-        // 'movie' was a blanket default that surfaced type-less TV entries as
-        // movies everywhere. Derive it the way the content components do
-        // (TMDB uses `title` for movies, `name` for TV).
-        content_type:
-          item.type || item.content_type || (item.title ? 'movie' : 'tv'),
-        title: item.title || '',
-        poster_path: item.poster || item.poster_path || null,
-        status: item.status || 'plan_to_watch',
-        added_at: item.addedAt || item.added_at || new Date().toISOString(),
-        updated_at: item.updated_at || new Date().toISOString(),
-      }))
+      if (generation !== watchlistGeneration) return
+      if (isSignedIn) {
+        set({ items: [], count: 0, lastFetched: 0, isLoading: false })
+        return
+      }
+      const localItems = mapLocalWatchlist(readLocalList<any>('watchLater'))
       set({ items: localItems, count: localItems.length, lastFetched: Date.now(), isLoading: false })
     }
   },
@@ -165,6 +168,7 @@ export const useWatchlistStore = create<WatchlistStore>((set, get) => ({
   },
 
   clear: () => {
+    watchlistGeneration++
     set({ items: [], count: 0, lastFetched: 0, isLoading: false })
   },
 
@@ -208,10 +212,12 @@ interface ContinueWatchingStore {
   lastFetched: number
   lastLimit: number
   isLoading: boolean
+  hasLoaded: boolean
   fetch: (isSignedIn: boolean, limit?: number) => Promise<void>
   upsert: (item: Partial<ContinueWatchingItem>, isSignedIn: boolean) => Promise<void>
   remove: (contentId: number, contentType: string, isSignedIn: boolean, seasonNumber?: number, episodeNumber?: number) => Promise<void>
   clear: () => void
+  reset: () => void
 }
 
 // Tracks the continue-watching request currently on the wire (and how many
@@ -220,6 +226,8 @@ interface ContinueWatchingStore {
 // and leaving the page with a truncated list.
 let continueWatchingInFlight: Promise<void> | null = null
 let continueWatchingInFlightLimit = 0
+// Guards against stale responses after sign-out / account switch clearing.
+let continueWatchingGeneration = 0
 
 export const useContinueWatchingStore = create<ContinueWatchingStore>((set, get) => ({
   items: [],
@@ -227,6 +235,7 @@ export const useContinueWatchingStore = create<ContinueWatchingStore>((set, get)
   lastFetched: 0,
   lastLimit: 0,
   isLoading: false,
+  hasLoaded: false,
 
   fetch: async (isSignedIn: boolean, limit: number = CONTINUE_WATCHING_DEFAULT_LIMIT) => {
     const state = get()
@@ -240,6 +249,7 @@ export const useContinueWatchingStore = create<ContinueWatchingStore>((set, get)
       now - state.lastFetched < CONTINUE_WATCHING_CACHE_TTL &&
       state.lastLimit >= limit
     ) {
+      if (!state.hasLoaded) set({ hasLoaded: true })
       return
     }
 
@@ -249,27 +259,42 @@ export const useContinueWatchingStore = create<ContinueWatchingStore>((set, get)
       await continueWatchingInFlight
     }
 
+    const generation = continueWatchingGeneration
     set({ isLoading: true })
 
     const request = (async () => {
       try {
         if (isSignedIn) {
           const response = await fetch(`/api/continue-watching?limit=${limit}`)
+          if (generation !== continueWatchingGeneration) return
           if (response.ok) {
             const data = await response.json()
+            if (generation !== continueWatchingGeneration) return
             const items = Array.isArray(data) ? data : []
-            set({ items, count: items.length, lastFetched: Date.now(), lastLimit: limit, isLoading: false })
+            set({ items, count: items.length, lastFetched: Date.now(), lastLimit: limit, isLoading: false, hasLoaded: true })
+            return
+          }
+          // Session expired / unauthorized: never fall through to the guest
+          // localStorage list, which may belong to another person.
+          if (response.status === 401 || response.status === 403) {
+            set({ items: [], count: 0, lastFetched: 0, lastLimit: 0, isLoading: false, hasLoaded: true })
             return
           }
         }
 
-        // Try localStorage fallback
+        // Try localStorage fallback (guests only)
+        if (generation !== continueWatchingGeneration) return
         const saved = readLocalList<ContinueWatchingItem>('continueWatching')
-        set({ items: saved, count: saved.length, lastFetched: Date.now(), lastLimit: limit, isLoading: false })
+        set({ items: saved, count: saved.length, lastFetched: Date.now(), lastLimit: limit, isLoading: false, hasLoaded: true })
       } catch (error) {
         console.error('Error fetching continue watching:', error)
+        if (generation !== continueWatchingGeneration) return
+        if (isSignedIn) {
+          set({ items: [], count: 0, lastFetched: 0, lastLimit: 0, isLoading: false, hasLoaded: true })
+          return
+        }
         const saved = readLocalList<ContinueWatchingItem>('continueWatching')
-        set({ items: saved, count: saved.length, lastFetched: Date.now(), lastLimit: limit, isLoading: false })
+        set({ items: saved, count: saved.length, lastFetched: Date.now(), lastLimit: limit, isLoading: false, hasLoaded: true })
       }
     })()
 
@@ -286,6 +311,7 @@ export const useContinueWatchingStore = create<ContinueWatchingStore>((set, get)
   },
 
   upsert: async (item, isSignedIn) => {
+    const generation = continueWatchingGeneration
     // Optimistic update — one entry per show/movie. Match by content id + type
     // only so switching to another episode updates the same continue-watching
     // card instead of creating a new one.
@@ -294,6 +320,29 @@ export const useContinueWatchingStore = create<ContinueWatchingStore>((set, get)
       i => i.content_id === item.content_id && 
            i.content_type === item.content_type
     )
+
+    // Monotonic guard: opening the same movie/episode must never lower its
+    // saved progress or clear a completed entry. A different episode of the
+    // same show is allowed to replace the show's single continue-watching row.
+    if (existingIndex >= 0) {
+      const existing = currentItems[existingIndex]
+      const sameTarget =
+        item.content_type === 'movie' ||
+        (existing.season_number === (item.season_number ?? null) &&
+          existing.episode_number === (item.episode_number ?? null))
+      if (sameTarget) {
+        const existingSeconds = Number(existing.progress_seconds) || 0
+        const incomingSeconds = Number(item.progress_seconds) || 0
+        const incomingCompleted = Boolean(item.is_completed)
+        const lowersProgress = incomingSeconds < existingSeconds
+        if (
+          (existing.is_completed && !incomingCompleted) ||
+          (lowersProgress && (existing.is_completed || !incomingCompleted))
+        ) {
+          return
+        }
+      }
+    }
 
     let updatedItems: ContinueWatchingItem[]
     if (existingIndex >= 0) {
@@ -345,8 +394,10 @@ export const useContinueWatchingStore = create<ContinueWatchingStore>((set, get)
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(item),
       })
+      if (generation !== continueWatchingGeneration) return
       if (response.ok) {
         const result = await response.json()
+        if (generation !== continueWatchingGeneration) return
         if (result.item) {
           // Replace optimistic entry with server response — one entry per show/movie
           const syncedItems = get().items.map(i => 
@@ -355,7 +406,7 @@ export const useContinueWatchingStore = create<ContinueWatchingStore>((set, get)
               ? { ...result.item, id: result.item.id }
               : i
           )
-          set({ items: syncedItems })
+          set({ items: syncedItems, count: syncedItems.length })
           // Keep localStorage mirror in sync with the server response
           setLocalStorage('continueWatching', syncedItems)
         }
@@ -393,7 +444,20 @@ export const useContinueWatchingStore = create<ContinueWatchingStore>((set, get)
   },
 
   clear: () => {
-    set({ items: [], count: 0, lastFetched: 0, lastLimit: 0, isLoading: false })
+    continueWatchingGeneration++
+    continueWatchingInFlight = null
+    continueWatchingInFlightLimit = 0
+    set({ items: [], count: 0, lastFetched: 0, lastLimit: 0, isLoading: false, hasLoaded: false })
     setLocalStorage('continueWatching', [])
+  },
+
+  // Clear in-memory state only. Used when a guest signs in: the guest's
+  // localStorage list stays intact, while the signed-in fetch loads the
+  // account's own list instead of reusing cached guest items.
+  reset: () => {
+    continueWatchingGeneration++
+    continueWatchingInFlight = null
+    continueWatchingInFlightLimit = 0
+    set({ items: [], count: 0, lastFetched: 0, lastLimit: 0, isLoading: false, hasLoaded: false })
   },
 }))

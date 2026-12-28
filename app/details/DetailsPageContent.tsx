@@ -10,11 +10,11 @@ import {
   fetchSeasonDetails, 
   TMDB_IMAGE_BASE_URL,
   formatRuntime,
-  filterAdultContent,
-  blockedMovieIds,
-  getLocalStorage,
+  getLocalWatchLater,
   setLocalStorage
 } from '@/lib/utils';
+import { loadRecommendations } from '@/lib/recommendations';
+import type { RecommendationItem, RecommendationSeed } from '@/lib/recommendations';
 import type { Movie, TVShow, Season, Episode, Video, CastMember } from '@/lib/types';
 import { useAuth } from '@/components/AuthProvider';
 import { useWatchlistStore, useContinueWatchingStore } from '@/lib/store';
@@ -29,6 +29,7 @@ function DetailsPageContent() {
   const router = useRouter();
   const { isSignedIn } = useAuth();
   const [content, setContent] = useState<Movie | TVShow | null>(null);
+  const [recommendations, setRecommendations] = useState<RecommendationItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedSeason, setSelectedSeason] = useState<number>(1);
   const [seasonData, setSeasonData] = useState<Season | null>(null);
@@ -111,6 +112,24 @@ function DetailsPageContent() {
     }
   }, [content, contentType, selectedSeason, loadSeasonData]);
 
+  // Shared recommendations helper: TMDB recommendations, filtered/ranked with
+  // a discover fallback when empty. Cards link with their own media_type.
+  useEffect(() => {
+    if (!content || !contentType) {
+      setRecommendations([]);
+      return;
+    }
+    let cancelled = false;
+    loadRecommendations(content as unknown as RecommendationSeed, contentType)
+      .then((recs) => {
+        if (!cancelled) setRecommendations(recs.slice(0, 15));
+      })
+      .catch(() => {
+        if (!cancelled) setRecommendations([]);
+      });
+    return () => { cancelled = true; };
+  }, [content, contentType]);
+
   const getCurrentStatus = (): string => {
     // Match on type as well as id — a movie and a TV show can share the same
     // TMDB id, so id-only lookups can return the wrong entry.
@@ -161,7 +180,7 @@ function DetailsPageContent() {
         }
       } catch (error) {
         console.error('Error updating watchlist:', error);
-        toggleWatchLaterLocal();
+        if (!isSignedIn) toggleWatchLaterLocal();
       }
     } else if (status) {
       // Guest with an explicit status: add or update the item in the local
@@ -169,31 +188,47 @@ function DetailsPageContent() {
       const exists = watchLater.some((w: any) =>
         (w.content_id === itemId || w.id === itemId) && w.content_type === contentType
       );
+      const nowIso = new Date().toISOString();
       if (exists) {
         updateStatusInStore(itemId, status, contentType);
-        const saved = getLocalStorage<any[]>('watchLater', []);
+        const saved = getLocalWatchLater();
         setLocalStorage('watchLater',
           saved.map((w: any) =>
             (w.id === itemId || w.content_id === itemId) &&
             (w.type || w.content_type || (w.title ? 'movie' : 'tv')) === contentType
-              ? { ...w, status }
+              ? { ...w, status, updated_at: nowIso }
               : w
           )
         );
       } else {
+        const title = 'title' in content ? content.title : content.name;
         addItemToStore({
           id: itemId,
           content_id: itemId,
           content_type: contentType as 'movie' | 'tv',
-          title: 'title' in content ? content.title : content.name,
+          title,
           poster_path: content.poster_path,
           status,
-          added_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
+          added_at: nowIso,
+          updated_at: nowIso,
         });
-        const saved = getLocalStorage<any[]>('watchLater', []);
-        saved.push({ id: itemId, type: contentType, title: 'title' in content ? content.title : content.name, poster: content.poster_path, status, addedAt: new Date().toISOString() });
-        setLocalStorage('watchLater', saved);
+        const saved = getLocalWatchLater();
+        setLocalStorage('watchLater', [
+          ...saved,
+          {
+            id: itemId,
+            content_id: itemId,
+            content_type: contentType,
+            type: contentType,
+            title,
+            poster: content.poster_path,
+            poster_path: content.poster_path,
+            status,
+            added_at: nowIso,
+            addedAt: nowIso,
+            updated_at: nowIso,
+          },
+        ]);
       }
     } else {
       toggleWatchLaterLocal();
@@ -207,9 +242,10 @@ function DetailsPageContent() {
       (w.content_id === itemId || w.id === itemId) && w.content_type === contentType
     );
 
+    const nowIso = new Date().toISOString();
+    const saved = getLocalWatchLater();
     if (exists) {
       removeItemFromStore(itemId, contentType);
-      const saved = getLocalStorage<any[]>('watchLater', []);
       setLocalStorage('watchLater',
         saved.filter((w: any) =>
           !((w.id === itemId || w.content_id === itemId) &&
@@ -217,19 +253,33 @@ function DetailsPageContent() {
         )
       );
     } else {
+      const title = 'title' in content ? content.title : content.name;
       addItemToStore({
         id: itemId,
         content_id: itemId,
         content_type: contentType as 'movie' | 'tv',
-        title: 'title' in content ? content.title : content.name,
+        title,
         poster_path: content.poster_path,
         status: 'plan_to_watch',
-        added_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
+        added_at: nowIso,
+        updated_at: nowIso,
       });
-      const saved = getLocalStorage<any[]>('watchLater', []);
-      saved.push({ id: itemId, type: contentType, title: 'title' in content ? content.title : content.name, poster: content.poster_path, addedAt: new Date().toISOString() });
-      setLocalStorage('watchLater', saved);
+      setLocalStorage('watchLater', [
+        ...saved,
+        {
+          id: itemId,
+          content_id: itemId,
+          content_type: contentType,
+          type: contentType,
+          title,
+          poster: content.poster_path,
+          poster_path: content.poster_path,
+          status: 'plan_to_watch',
+          added_at: nowIso,
+          addedAt: nowIso,
+          updated_at: nowIso,
+        },
+      ]);
     }
   };
 
@@ -385,24 +435,6 @@ function DetailsPageContent() {
     return vids.find((v) => v.type === 'Trailer' && v.site === 'YouTube') || vids[0] || null;
   })();
 
-  const getRecommendations = () => {
-    if (!content) return [] as Array<Movie | TVShow>;
-    const similar: Array<Movie | TVShow> = (content.similar?.results as Array<Movie | TVShow>) || [];
-    if (!Array.isArray(similar) || similar.length === 0) return [] as Array<Movie | TVShow>;
-    const allowAdult = false;
-    const base = similar.filter((item) =>
-      item.id !== content.id &&
-      !blockedMovieIds.includes(item.id?.toString()) &&
-      Boolean(item.poster_path)
-    );
-    let recs = filterAdultContent(base, allowAdult) as Array<Movie | TVShow>;
-    recs = recs.filter((r) => (r.vote_average || 0) >= 5.5);
-    const seen = new Set();
-    const unique: Array<Movie | TVShow> = [];
-    for (const r of recs) { if (!seen.has(r.id)) { seen.add(r.id); unique.push(r); } }
-    return unique.slice(0, 15);
-  };
-
   const getCast = () => {
     if (!content?.credits?.cast || !Array.isArray(content.credits.cast)) {
       return [] as CastMember[];
@@ -422,12 +454,10 @@ function DetailsPageContent() {
   };
 
   const cast = getCast();
-  const recommendations = getRecommendations();
 
-  // Real seasons only (specials/season 0 are excluded). Using the actual
+  // Real seasons only (specials/season 0 are excluded). Using TMDB's actual
   // season list instead of 1..number_of_seasons keeps the tabs correct for
-  // shows with gaps in their season numbering and for anime whose seasons are
-  // remapped from AniList.
+  // shows with gaps in their season numbering and long-running anime.
   const seasonTabs: Season[] = ((content as any)?.seasons || [])
     .filter((s: Season) => s.season_number > 0)
     .sort((a: Season, b: Season) => a.season_number - b.season_number);
@@ -673,6 +703,9 @@ function DetailsPageContent() {
                               key={key}
                               onClick={() => {
                                 if (isInWatchLater()) {
+                                  const previousStatus = getCurrentStatus();
+                                  // Optimistic update; roll back if the API rejects it.
+                                  updateStatusInStore(content!.id, key, contentType);
                                   if (isSignedIn) {
                                     fetch('/api/watchlist', {
                                       method: 'PATCH',
@@ -684,20 +717,24 @@ function DetailsPageContent() {
                                       }),
                                     })
                                       .then((res) => {
-                                        if (res.ok) fetchWatchlist(true);
+                                        if (res.ok) {
+                                          fetchWatchlist(true);
+                                        } else {
+                                          updateStatusInStore(content!.id, previousStatus, contentType);
+                                        }
                                       })
                                       .catch((error) => {
                                         console.error('Failed to update status:', error);
+                                        updateStatusInStore(content!.id, previousStatus, contentType);
                                       });
                                   } else {
-                                    // Guests: update local store + localStorage directly
-                                    updateStatusInStore(content!.id, key, contentType);
-                                    const saved = getLocalStorage<any[]>('watchLater', []);
+                                    // Guests: persist to localStorage as well as the store
+                                    const saved = getLocalWatchLater();
                                     setLocalStorage('watchLater',
                                       saved.map((w: any) =>
                                         (w.id === content!.id || w.content_id === content!.id) &&
                                         (w.type || w.content_type || (w.title ? 'movie' : 'tv')) === contentType
-                                          ? { ...w, status: key }
+                                          ? { ...w, status: key, updated_at: new Date().toISOString() }
                                           : w
                                       )
                                     );
@@ -988,14 +1025,14 @@ function DetailsPageContent() {
             <div className="episodes-slider group relative">
               <div className="overflow-x-auto scrollbar-hide">
                 <div className="flex space-x-4 sm:space-x-6 pb-3 sm:pb-4" style={{ width: 'max-content' }}>
-                  {recommendations.map((item: Movie | TVShow) => {
-                    const title = 'title' in item ? item.title : item.name;
-                    const yearSrc = 'release_date' in item ? item.release_date : item.first_air_date;
+                  {recommendations.map((item: any) => {
+                    const title = item.title || item.name || '';
+                    const yearSrc = item.release_date || item.first_air_date;
                     const year = (yearSrc || '').slice(0,4);
-                    const mediaType = contentType;
+                    const mediaType = item.media_type === 'movie' || item.media_type === 'tv' ? item.media_type : contentType;
                     return (
                       <Link
-                        key={item.id}
+                        key={`${mediaType}-${item.id}`}
                         href={`/details?id=${item.id}&type=${mediaType}`}
                         className="group/card w-44 sm:w-48 md:w-52 flex-shrink-0 rounded-xl overflow-hidden bg-white/[0.03] border border-white/10 hover:border-white/30 transition-colors"
                       >

@@ -13,32 +13,22 @@ import {
   getVideoUrl,
   TMDB_IMAGE_BASE_URL
 } from '@/lib/utils';
+import { loadRecommendations } from '@/lib/recommendations';
+import { findSavedEntry, findSavedProgressForTarget, resolveTargetEpisode, resolveTargetSeason } from '@/lib/watchProgress';
 import { fetchSettings } from '@/lib/settings';
 import { availableSources } from '@/lib/sources';
 import type { Movie, TVShow, Season } from '@/lib/types';
 import Navbar from '@/components/Navbar';
 import ShareButton from '@/components/ShareButton';
 import { useAuth } from '@/components/AuthProvider';
-import { useWatchlistStore, useContinueWatchingStore } from '@/lib/store';
+import { useWatchlistStore, useContinueWatchingStore, type ContinueWatchingItem } from '@/lib/store';
 import Footer from '@/components/Footer';
 import { SkeletonWatch } from '@/components/SkeletonWatch';
 import { SkeletonPageLayout } from '@/components/SkeletonPageLayout';
 
-// SECURITY: third-party embeds are sandboxed by default. The sandbox allows
-// what a video player needs (scripts, its own storage/cookies, forms, popups,
-// fullscreen) but deliberately omits allow-top-navigation and
-// allow-popups-to-escape-sandbox — so a compromised or malicious source cannot
-// redirect users off-site to phishing/malware.
-//
-// However, most providers (vidsrc, CinemaOS, etc.) detect iframe sandboxing
-// and refuse to play, showing "sandboxing detected" instead of video. Those
-// providers are flagged requiresNoSandbox: true in lib/sources.ts and are
-// rendered WITHOUT the sandbox attribute so they work at all — the unavoidable
-// tradeoff for sources that demand it. Only sources that play fine sandboxed
-// (e.g. Hexa) keep the sandbox.
-// (allow-scripts + allow-same-origin is safe here because every embed is
-// cross-origin — a same-origin frame could strip its own sandbox, these cannot.)
-const EMBED_SANDBOX = 'allow-scripts allow-same-origin allow-forms allow-presentation allow-popups'
+// Embeds are intentionally NOT sandboxed: these providers refuse to play in a
+// sandboxed iframe. Broken embeds cannot be detected reliably across origins,
+// so source switching is manual via the Sources controls.
 
 // Minimal shape of the Screen Wake Lock API, which isn't part of the DOM lib.
 type WakeLockSentinelLike = {
@@ -119,12 +109,16 @@ function WatchPageContent() {
   const [selectedSeason, setSelectedSeason] = useState<number>(1);
   const [selectedEpisode, setSelectedEpisode] = useState<number>(1);
   const [seasonData, setSeasonData] = useState<Season | null>(null);
-  const [securityLevel] = useState<'secure' | 'balanced' | 'permissive'>('balanced');
+  const [tvInitialized, setTvInitialized] = useState(false);
+  const [seasonReady, setSeasonReady] = useState(false);
+  const [resolvedSeasonNumber, setResolvedSeasonNumber] = useState<number | null>(null);
   const [showSearch] = useState(false);
   const watchLaterCount = useWatchlistStore((s) => s.count);
   const fetchWatchlist = useWatchlistStore((s) => s.fetch);
   const upsertContinueWatching = useContinueWatchingStore((s) => s.upsert);
   const fetchContinueWatching = useContinueWatchingStore((s) => s.fetch);
+  const continueWatching = useContinueWatchingStore((s) => s.items);
+  const hasLoadedContinueWatching = useContinueWatchingStore((s) => s.hasLoaded);
   const [recommendations, setRecommendations] = useState<any[]>([]);
   const [iframeKey, setIframeKey] = useState(0);
   const contentId = searchParams.get('id');
@@ -134,33 +128,100 @@ function WatchPageContent() {
   const seasonFromQuery = seasonParamStr ? parseInt(seasonParamStr, 10) : undefined;
   const episodeFromQuery = episodeParamStr ? parseInt(episodeParamStr, 10) : undefined;
 
-  const initFromQueryRef = useRef(false);
+  const continueWatchingRef = useRef(continueWatching);
+  continueWatchingRef.current = continueWatching;
+  const initialSeasonQueryRef = useRef<number | undefined>(seasonFromQuery);
+  const initialEpisodeQueryRef = useRef<number | undefined>(episodeFromQuery);
+  const applyUrlParamsRef = useRef(true);
+  const tvInitKeyRef = useRef<string | null>(null);
+  const seasonRequestIdRef = useRef(0);
+  const contentRequestIdRef = useRef(0);
 
   useEffect(() => {
     if (contentId && contentType) loadContent();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [contentId, contentType]);
 
+  // Shared recommendations helper: TMDB recommendations with a discover
+  // fallback when empty; cards link with their own media_type.
   useEffect(() => {
-    if (content && contentType === 'tv' && selectedSeason) loadSeasonData();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [content, selectedSeason]);
+    if (!content || !contentType) {
+      setRecommendations([]);
+      return;
+    }
+    let cancelled = false;
+    loadRecommendations(content as any, contentType)
+      .then((recs) => {
+        if (!cancelled) setRecommendations(recs.slice(0, 12));
+      })
+      .catch(() => {
+        if (!cancelled) setRecommendations([]);
+      });
+    return () => { cancelled = true; };
+  }, [content, contentType]);
 
   useEffect(() => {
     fetchWatchlist(!!isSignedIn);
     fetchContinueWatching(!!isSignedIn);
   }, [isSignedIn, fetchWatchlist, fetchContinueWatching]);
 
-  // Keep the URL's season/episode params in sync with the player state.
-  // Without this, switching episodes only changes React state: a refresh
-  // restarts the show at episode 1, shared links point at the wrong episode,
-  // and a refresh even overwrites the continue-watching entry with the old
-  // episode. router.replace (not push) keeps the back button behaviour intact.
+  // Resolve the opening season for TV only after continue-watching has loaded,
+  // so a show opened without URL params resumes the saved season instead of
+  // starting at S1. Old invalid renumbered seasons fall back safely.
+  useEffect(() => {
+    if (!content || contentType !== 'tv' || !contentId || !hasLoadedContinueWatching) return;
+    const key = `${contentId}:${contentType}`;
+    if (tvInitKeyRef.current === key) return;
+    tvInitKeyRef.current = key;
+    const savedEntry = findSavedEntry(continueWatchingRef.current, contentId, 'tv');
+    const targetSeason = resolveTargetSeason(
+      (content as any).seasons || [],
+      applyUrlParamsRef.current ? initialSeasonQueryRef.current : undefined,
+      savedEntry
+    );
+    setSelectedSeason(targetSeason);
+    setTvInitialized(true);
+  }, [content, contentId, contentType, hasLoadedContinueWatching]);
+
+  // Fetch TMDB's real episodes for the selected season and resolve the target
+  // episode (URL param > saved episode > first episode). SaveProgress waits
+  // for this resolution before saving TV progress.
+  useEffect(() => {
+    if (!content || contentType !== 'tv' || !contentId || !tvInitialized) return;
+    let cancelled = false;
+    const requestId = ++seasonRequestIdRef.current;
+    setSeasonData(null);
+    setSeasonReady(false);
+    setResolvedSeasonNumber(null);
+    (async () => {
+      try {
+        const data = await fetchSeasonDetails(contentId, selectedSeason);
+        if (cancelled || seasonRequestIdRef.current !== requestId) return;
+        setSeasonData(data);
+        const savedEntry = findSavedEntry(continueWatchingRef.current, contentId, 'tv');
+        const targetEpisode = resolveTargetEpisode({
+          episodes: data?.episodes || [],
+          selectedSeason,
+          seasonFromQuery: applyUrlParamsRef.current ? initialSeasonQueryRef.current : undefined,
+          episodeFromQuery: applyUrlParamsRef.current ? initialEpisodeQueryRef.current : undefined,
+          savedEntry,
+        });
+        setSelectedEpisode(targetEpisode);
+        setResolvedSeasonNumber(selectedSeason);
+        setSeasonReady(true);
+        applyUrlParamsRef.current = false;
+      } catch (err) {
+        if (!cancelled) console.error(err);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [content, contentId, contentType, selectedSeason, tvInitialized]);
+
+  // Keep the URL's season/episode params in sync with the player state. Wait
+  // for the season's episodes so only a validated episode is written.
   useEffect(() => {
     if (!content || !contentId || contentType !== 'tv') return;
-    // Wait for the season's episodes so we only write a validated episode
-    // number to the URL — never a transient default from before the load.
-    if (!seasonData) return;
+    if (!seasonReady || resolvedSeasonNumber !== selectedSeason) return;
     const params = new URLSearchParams(searchParams.toString());
     if (
       params.get('season') === String(selectedSeason) &&
@@ -171,69 +232,42 @@ function WatchPageContent() {
     params.set('season', String(selectedSeason));
     params.set('episode', String(selectedEpisode));
     router.replace(`/watch?${params.toString()}`, { scroll: false });
-  }, [content, contentId, contentType, seasonData, selectedSeason, selectedEpisode, searchParams, router]);
+  }, [content, contentId, contentType, seasonReady, resolvedSeasonNumber, selectedSeason, selectedEpisode, searchParams, router]);
 
   const loadContent = async () => {
     if (!contentId || !contentType) return;
-    // Navigating to a different show/movie on the same page — restart the
-    // "start at episode 1" logic for the new target.
-    initFromQueryRef.current = false;
+    const requestId = ++contentRequestIdRef.current;
+    initialSeasonQueryRef.current = seasonFromQuery;
+    initialEpisodeQueryRef.current = episodeFromQuery;
+    applyUrlParamsRef.current = true;
+    tvInitKeyRef.current = null;
+    setTvInitialized(false);
+    setSeasonReady(false);
+    setResolvedSeasonNumber(null);
+    setSeasonData(null);
+    setSelectedSeason(1);
+    setSelectedEpisode(1);
+    setRecommendations([]);
+    setContent(null);
     setLoading(true);
     try {
       const data = await fetchContentDetails(contentId, contentType);
+      if (contentRequestIdRef.current !== requestId) return;
       setContent(data);
-
-      // Recommendations come from the cached details payload (append_to_response=similar)
-      // instead of a separate uncached TMDB /recommendations request.
-      setRecommendations(data?.similar?.results || []);
-
-      if (contentType === 'tv' && data?.seasons) {
-        let targetSeason: number | undefined = undefined;
-        if (typeof seasonFromQuery === 'number' && !Number.isNaN(seasonFromQuery)) {
-          const exists = data.seasons.some((s: Season) => s.season_number === seasonFromQuery);
-          if (exists) targetSeason = seasonFromQuery;
-        }
-        if (targetSeason === undefined) {
-          const firstSeason = data.seasons.find((s: Season) => s.season_number > 0);
-          if (firstSeason) targetSeason = firstSeason.season_number;
-        }
-        if (targetSeason !== undefined) setSelectedSeason(targetSeason);
-      }
     } catch (err) {
-      console.error(err);
+      if (contentRequestIdRef.current === requestId) console.error(err);
     } finally {
-      setLoading(false);
+      if (contentRequestIdRef.current === requestId) setLoading(false);
     }
   };
 
-  const loadSeasonData = async () => {
-    if (!contentId || contentType !== 'tv') return;
-    try {
-      const data = await fetchSeasonDetails(contentId, selectedSeason);
-      setSeasonData(data);
-      
-      let nextEpisode = 1;
-      
-      if (typeof seasonFromQuery === 'number' && 
-          typeof episodeFromQuery === 'number' && 
-          selectedSeason === seasonFromQuery && 
-          !Number.isNaN(episodeFromQuery)) {
-        const valid = data.episodes?.some((e: any) => e.episode_number === episodeFromQuery);
-        nextEpisode = valid ? episodeFromQuery : 1;
-      } else if (!initFromQueryRef.current) {
-        nextEpisode = 1;
-        initFromQueryRef.current = true;
-      } else {
-        const stillValid = data.episodes?.some((e: any) => e.episode_number === selectedEpisode);
-        nextEpisode = stillValid ? selectedEpisode : 1;
-      }
-      
-      setSelectedEpisode(nextEpisode);
-    } catch (err) { console.error(err); }
-  };
+  const tvTargetReady = contentType === 'tv'
+    ? tvInitialized && seasonReady && resolvedSeasonNumber === selectedSeason
+    : true;
 
   const getCurrentVideoUrl = () => {
     if (!content || !currentSource) return '';
+    if (contentType === 'tv' && !tvTargetReady) return '';
     return getVideoUrl(
       currentSource.id,
       contentId!,
@@ -276,27 +310,13 @@ function WatchPageContent() {
     }
   }, [autoPlay, contentType, seasonData, selectedEpisode, selectedSeason, content]);
 
-  const handleSourceFailure = () => {
-    const currentIndex = availableSources.findIndex((source) => source.id === currentSource.id);
-    const fallbackSource = availableSources
-      .slice(currentIndex + 1)
-      .find((source) => securityLevel !== 'secure' || !source.requiresNoSandbox);
-
-    if (fallbackSource) {
-      setCurrentSource(fallbackSource);
-      setIframeKey((value) => value + 1);
-      return;
-    }
-
-    const fallbackFromStart = availableSources.find(
-      (source) => source.id !== currentSource.id && (securityLevel !== 'secure' || !source.requiresNoSandbox)
-    );
-
-    if (fallbackFromStart) {
-      setCurrentSource(fallbackFromStart);
-      setIframeKey((value) => value + 1);
-    }
-  };
+  const savedProgressEntry = findSavedProgressForTarget(
+    continueWatching,
+    contentId,
+    contentType,
+    contentType === 'tv' ? selectedSeason : undefined,
+    contentType === 'tv' ? selectedEpisode : undefined
+  );
 
   if (loading) {
     return (
@@ -378,6 +398,31 @@ function WatchPageContent() {
       {/* Player area */}
       <div className="bg-black w-full">
         <div className="max-w-screen-2xl mx-auto">
+          {/* Compact manual source switcher above the player on mobile/tablet */}
+          <div className="xl:hidden px-4 sm:px-6 py-3 border-b border-white/10">
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-xs font-semibold text-white">Source: {currentSource.name}</span>
+              <span className="text-[10px] text-gray-500 uppercase tracking-wider">Manual switch</span>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {availableSources.map((source) => (
+                <button
+                  key={source.id}
+                  type="button"
+                  onClick={() => { setCurrentSource(source); setIframeKey((value) => value + 1); }}
+                  aria-pressed={currentSource.id === source.id}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-all duration-200 ${
+                    currentSource.id === source.id
+                      ? 'border-white bg-white/20 text-white'
+                      : 'border-white/10 bg-white/5 text-gray-400 hover:bg-white/10 hover:text-white'
+                  }`}
+                >
+                  {source.name}
+                </button>
+              ))}
+            </div>
+            <p className="text-[11px] text-gray-500 mt-2">Select another source if playback doesn&apos;t start.</p>
+          </div>
           <div className="flex flex-col xl:flex-row gap-0">
             {/* Player */}
             <div className="flex-1 min-w-0">
@@ -388,13 +433,11 @@ function WatchPageContent() {
                   src={getCurrentVideoUrl()}
                   className="w-full h-full"
                   allowFullScreen
-                  onError={handleSourceFailure}
                   // SECURITY: never leak the full watch URL (or anything else)
                   // to third-party embed providers via the Referer header.
                   allow="accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture; web-share"
                   referrerPolicy="no-referrer"
                   loading="lazy"
-                  sandbox={currentSource.requiresNoSandbox ? undefined : EMBED_SANDBOX}
                   title="Player"
                   style={{ border: 'none', background: '#000' }}
                 />
@@ -414,28 +457,28 @@ function WatchPageContent() {
                     </svg>
                     Sources
                   </span>
-                  <span className="text-[10px] text-gray-500 uppercase tracking-wider">Switch if not working</span>
+                  <span className="text-[10px] text-gray-500 uppercase tracking-wider">Manual switch</span>
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  {availableSources
-                    .filter(source => securityLevel !== 'secure' || !source.requiresNoSandbox)
-                    .map((source) => (
-                      <button
-                        key={source.id}
-                        onClick={() => setCurrentSource(source)}
-                        className={`relative px-3 py-1.5 rounded-lg text-xs font-medium border transition-all duration-200 ${
-                          currentSource.id === source.id
-                            ? 'border-white bg-white/20 text-white'
-                            : 'border-white/10 bg-white/5 text-gray-400 hover:bg-white/10 hover:text-white'
-                        }`}
-                        title={source.playerType === 'native' ? 'Native player - no ads' : 'Third-party embed - ads may appear'}
-                      >
-                        <span>{source.name}</span>
-                      </button>
-                    ))}
+                  {availableSources.map((source) => (
+                    <button
+                      key={source.id}
+                      type="button"
+                      onClick={() => { setCurrentSource(source); setIframeKey((value) => value + 1); }}
+                      aria-pressed={currentSource.id === source.id}
+                      className={`relative px-3 py-1.5 rounded-lg text-xs font-medium border transition-all duration-200 ${
+                        currentSource.id === source.id
+                          ? 'border-white bg-white/20 text-white'
+                          : 'border-white/10 bg-white/5 text-gray-400 hover:bg-white/10 hover:text-white'
+                      }`}
+                      title={source.playerType === 'native' ? 'Native player - no ads' : 'Third-party embed - ads may appear'}
+                    >
+                      <span>{source.name}</span>
+                    </button>
+                  ))}
                 </div>
-                <p className="text-[11px] text-gray-600 mt-3 leading-relaxed">
-                  If a source has low quality or doesn&apos;t work, try another one.
+                <p className="text-[11px] text-gray-500 mt-3 leading-relaxed">
+                  Select another source if this one doesn&apos;t load or has low quality. Automatic switching is not available.
                 </p>
 
                 {/* Ad-blocker tip */}
@@ -473,6 +516,9 @@ function WatchPageContent() {
         isSignedIn={isSignedIn}
         upsertContinueWatching={upsertContinueWatching}
         onEpisodeCompleted={handleEpisodeCompleted}
+        hydrated={hasLoadedContinueWatching}
+        targetReady={tvTargetReady}
+        savedEntry={savedProgressEntry}
       />
 
       {content.poster_path && (
@@ -671,10 +717,11 @@ function WatchPageContent() {
               {recommendations.slice(0, 10).map((rec: any) => {
                 const recTitle = rec.title || rec.name || '';
                 const recPoster = rec.poster_path;
+                const recType = rec.media_type === 'movie' || rec.media_type === 'tv' ? rec.media_type : contentType;
                 return (
                   <Link
-                    key={rec.id}
-                    href={`/details?id=${rec.id}&type=${contentType}`}
+                    key={`${recType}-${rec.id}`}
+                    href={`/details?id=${rec.id}&type=${recType}`}
                     className="group flex-shrink-0 w-36"
                   >
                     <div className="relative aspect-[2/3] rounded-lg overflow-hidden bg-black">
@@ -710,28 +757,38 @@ function WatchPageContent() {
 // can't be read directly. Instead we track how long the user actively keeps the
 // watch page open (tab visible AND focused) and compare that against the
 // content's runtime (from TMDB) to derive a progress percentage.
-function SaveProgress({ 
-  contentId, 
-  contentType, 
-  content, 
-  contentTitle, 
-  seasonData, 
-  selectedSeason, 
-  selectedEpisode, 
-  isSignedIn, 
+//
+// IMPORTANT: saved progress for the exact movie/episode is loaded BEFORE the
+// first save. Opening a page never lowers progress or clears is_completed, and
+// TV saves wait until continue-watching hydration + season/episode resolution.
+function SaveProgress({
+  contentId,
+  contentType,
+  content,
+  contentTitle,
+  seasonData,
+  selectedSeason,
+  selectedEpisode,
+  isSignedIn,
   upsertContinueWatching,
-  onEpisodeCompleted
-}: { 
-  contentId: string; 
-  contentType: string; 
-  content: Record<string, any>; 
-  contentTitle: string; 
-  seasonData: Season | null; 
-  selectedSeason: number; 
-  selectedEpisode: number; 
-  isSignedIn: boolean; 
-  upsertContinueWatching: (item: Record<string, any>, isSignedIn: boolean) => Promise<void>; 
-  onEpisodeCompleted: () => void; 
+  onEpisodeCompleted,
+  hydrated,
+  targetReady,
+  savedEntry,
+}: {
+  contentId: string;
+  contentType: 'movie' | 'tv';
+  content: Record<string, any>;
+  contentTitle: string;
+  seasonData: Season | null;
+  selectedSeason: number;
+  selectedEpisode: number;
+  isSignedIn: boolean;
+  upsertContinueWatching: (item: Record<string, any>, isSignedIn: boolean) => Promise<void>;
+  onEpisodeCompleted: () => void;
+  hydrated: boolean;
+  targetReady: boolean;
+  savedEntry: ContinueWatchingItem | null;
 }) {
   // Fallback runtimes when TMDB doesn't provide one (minutes).
   const DEFAULT_MOVIE_MINUTES = 120;
@@ -743,21 +800,16 @@ function SaveProgress({
   const watchedSecondsRef = useRef(0);
   const lastTickRef = useRef(Date.now());
   const completedRef = useRef(false);
-  const isUnmountingRef = useRef(false);
+  const initializedRef = useRef(false);
   // Identifies the movie/episode the accumulated watch time belongs to, so a
   // save can never write the previous episode's watch time onto a new one.
   const targetKeyRef = useRef('');
+  const savedEntryRef = useRef(savedEntry);
+  savedEntryRef.current = savedEntry;
 
-  // Latest props, read through a ref so the interval/cleanup closures stay
-  // stable while still seeing fresh values without restarting timers.
-  const latest = useRef({
-    contentId, contentType, content, contentTitle, seasonData,
-    selectedSeason, selectedEpisode, isSignedIn, upsertContinueWatching, onEpisodeCompleted,
-  });
-  latest.current = {
-    contentId, contentType, content, contentTitle, seasonData,
-    selectedSeason, selectedEpisode, isSignedIn, upsertContinueWatching, onEpisodeCompleted,
-  };
+  const targetKey = `${contentType}:${contentId}:${
+    contentType === 'tv' ? selectedSeason : ''
+  }:${contentType === 'tv' ? selectedEpisode : ''}`;
 
   // Runtime (seconds) of the current movie/episode, derived from TMDB data with
   // a sensible fallback so the progress bar is always meaningful.
@@ -773,49 +825,45 @@ function SaveProgress({
     return Math.max(minutes, 1) * 60;
   }, [content, contentType, seasonData, selectedEpisode]);
 
-  // Reset per-episode tracking whenever the target changes.
-  useEffect(() => {
-    watchedSecondsRef.current = 0;
-    lastTickRef.current = Date.now();
-    completedRef.current = false;
-  }, [contentId, contentType, selectedSeason, selectedEpisode]);
+  // Latest props, read through a ref so the interval/cleanup closures stay
+  // stable while still seeing fresh values without restarting timers.
+  const latest = useRef({
+    contentId, contentType, content, contentTitle, seasonData,
+    selectedSeason, selectedEpisode, isSignedIn, upsertContinueWatching,
+    onEpisodeCompleted, hydrated, targetReady, durationSeconds,
+  });
+  latest.current = {
+    contentId, contentType, content, contentTitle, seasonData,
+    selectedSeason, selectedEpisode, isSignedIn, upsertContinueWatching,
+    onEpisodeCompleted, hydrated, targetReady, durationSeconds,
+  };
 
-  const saveProgress = useCallback(() => {
+  const saveProgress = useCallback((allowAdvance = true) => {
     const {
       contentId: cId, contentType: cType, content: c, contentTitle: cTitle, seasonData: sData,
       selectedSeason: sSeason, selectedEpisode: sEpisode, isSignedIn: signedIn,
       upsertContinueWatching: upsert, onEpisodeCompleted: onCompleted,
+      hydrated: isHydrated, targetReady: isReady, durationSeconds: duration,
     } = latest.current;
 
     if (!cId || !c) return;
-    // Transient state while navigating between two shows on the same page:
-    // the loaded content object still belongs to the previous show. Saving
-    // here would create a junk continue-watching entry for the new target.
+    // Never save before hydration, TV target resolution, or target init. This
+    // prevents an initial save from overwriting saved progress with 0 / S1E1.
+    if (!isHydrated || !isReady || !initializedRef.current) return;
     if (String(c.id) !== String(cId)) return;
+    if (targetKeyRef.current !== targetKey) return;
 
-    // The save target changed (episode switch, auto-advance, new show).
-    // Watch time accumulated for the previous target must not leak into this
-    // save — otherwise switching to the next episode right after finishing
-    // one marks the new episode as already watched.
-    const targetKey = `${cType}:${cId}:${sSeason ?? ''}:${sEpisode ?? ''}`;
-    if (targetKeyRef.current !== targetKey) {
-      targetKeyRef.current = targetKey;
-      watchedSecondsRef.current = 0;
-      lastTickRef.current = Date.now();
-      completedRef.current = false;
-    }
-
-    const elapsed = Math.min(Math.floor(watchedSecondsRef.current), Math.floor(durationSeconds));
-    const percentage = durationSeconds > 0
-      ? Math.min(Math.round((elapsed / durationSeconds) * 100), 100)
+    // Use accumulated seconds directly (without clamping down to duration) so
+    // an existing saved progress can never be lowered by opening the page.
+    const elapsed = Math.max(0, Math.floor(watchedSecondsRef.current));
+    const percentage = duration > 0
+      ? Math.min(Math.round((elapsed / duration) * 100), 100)
       : 0;
-    const completed = completedRef.current || elapsed >= durationSeconds * COMPLETION_THRESHOLD;
+    const completed = completedRef.current || elapsed >= duration * COMPLETION_THRESHOLD;
 
     if (completed && !completedRef.current) {
       completedRef.current = true;
-      // Don't trigger auto-advance while the page is tearing down (the parent
-      // may already be unmounting too).
-      if (!isUnmountingRef.current) onCompleted();
+      if (allowAdvance) onCompleted();
     }
 
     const episode = cType === 'tv'
@@ -832,21 +880,56 @@ function SaveProgress({
       episode_number: cType === 'tv' ? sEpisode : null,
       episode_title: cType === 'tv' ? (episode?.name || null) : null,
       progress_seconds: elapsed,
-      duration_seconds: durationSeconds,
+      duration_seconds: duration,
       progress_percentage: completed ? 100 : percentage,
       is_completed: completed,
     }, signedIn);
-  }, [durationSeconds]);
+  }, []);
+
+  // Reset tracking when the target movie/episode changes. The next effect
+  // loads saved progress (if any) before marking the target initialized.
+  useEffect(() => {
+    initializedRef.current = false;
+    completedRef.current = false;
+    watchedSecondsRef.current = 0;
+    lastTickRef.current = Date.now();
+    targetKeyRef.current = targetKey;
+  }, [targetKey]);
+
+  // Load the saved entry for this exact movie/episode first, then allow saves.
+  // No save runs here for an existing entry, so merely opening the page never
+  // modifies saved progress or clears is_completed.
+  useEffect(() => {
+    if (!hydrated || !targetReady) return;
+    if (targetKeyRef.current !== targetKey) {
+      targetKeyRef.current = targetKey;
+      watchedSecondsRef.current = 0;
+      completedRef.current = false;
+    }
+
+    const saved = savedEntryRef.current;
+    watchedSecondsRef.current = saved ? Math.max(0, Number(saved.progress_seconds) || 0) : 0;
+    completedRef.current = Boolean(saved?.is_completed);
+    lastTickRef.current = Date.now();
+    initializedRef.current = true;
+
+    if (saved) return;
+
+    // Brand-new target: create the Continue Watching entry after initialization.
+    const initialSave = setTimeout(() => saveProgress(), 0);
+    return () => clearTimeout(initialSave);
+  }, [hydrated, targetReady, targetKey, saveProgress]);
 
   // Interval tick: accumulate active watch time and persist progress, plus a
   // final save when the tab is hidden and when the page unmounts.
   useEffect(() => {
     const tick = () => {
       const now = Date.now();
-      // Only count time while the page is visible and focused — backgrounded
-      // tabs (e.g. music playing) shouldn't inflate progress.
-      if (document.visibilityState === 'visible' && document.hasFocus()) {
-        watchedSecondsRef.current += (now - lastTickRef.current) / 1000;
+      // Only count time while initialized, ready, visible and focused.
+      if (initializedRef.current && latest.current.targetReady && latest.current.hydrated) {
+        if (document.visibilityState === 'visible' && document.hasFocus()) {
+          watchedSecondsRef.current += (now - lastTickRef.current) / 1000;
+        }
       }
       lastTickRef.current = now;
       saveProgress();
@@ -855,30 +938,34 @@ function SaveProgress({
     const interval = setInterval(tick, SAVE_INTERVAL_MS);
 
     const handleVisibility = () => {
+      const now = Date.now();
       if (document.visibilityState === 'hidden') {
-        // Persist up to the moment the tab was hidden.
-        const now = Date.now();
-        watchedSecondsRef.current += (now - lastTickRef.current) / 1000;
+        if (initializedRef.current && latest.current.targetReady && latest.current.hydrated) {
+          watchedSecondsRef.current += (now - lastTickRef.current) / 1000;
+        }
         lastTickRef.current = now;
         saveProgress();
+      } else {
+        lastTickRef.current = now;
       }
     };
     document.addEventListener('visibilitychange', handleVisibility);
 
-    // Save once immediately so the item appears in Continue Watching on load.
-    const initialSave = setTimeout(() => saveProgress(), 0);
-
     return () => {
-      isUnmountingRef.current = true;
       clearInterval(interval);
-      clearTimeout(initialSave);
       document.removeEventListener('visibilitychange', handleVisibility);
-      // Final save so progress up to navigation is persisted.
+      // Final save so progress up to navigation is persisted (no auto-advance
+      // while the page is tearing down). Never saves before initialization.
       const now = Date.now();
-      if (document.visibilityState === 'visible') {
+      if (
+        document.visibilityState === 'visible' &&
+        initializedRef.current &&
+        latest.current.targetReady &&
+        latest.current.hydrated
+      ) {
         watchedSecondsRef.current += (now - lastTickRef.current) / 1000;
       }
-      saveProgress();
+      saveProgress(false);
     };
   }, [saveProgress]);
 

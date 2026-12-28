@@ -175,4 +175,112 @@ describe('continue watching store', () => {
 
     vi.unstubAllGlobals()
   })
+
+  it('never lowers progress or clears completion when reopening the same movie', async () => {
+    const { upsert } = useContinueWatchingStore.getState()
+    const movie: Partial<ContinueWatchingItem> = {
+      content_id: 603,
+      content_type: 'movie',
+      title: 'Gladiator',
+      progress_seconds: 500,
+      duration_seconds: 1000,
+      progress_percentage: 50,
+      is_completed: false,
+    }
+
+    await upsert(movie, false)
+    await upsert({ ...movie, progress_seconds: 10, progress_percentage: 1 }, false)
+    expect(useContinueWatchingStore.getState().items[0].progress_seconds).toBe(500)
+
+    await upsert({ ...movie, progress_seconds: 1000, progress_percentage: 100, is_completed: true }, false)
+    await upsert({ ...movie, progress_seconds: 0, progress_percentage: 0, is_completed: false }, false)
+    const saved = useContinueWatchingStore.getState().items[0]
+    expect(saved.progress_seconds).toBe(1000)
+    expect(saved.is_completed).toBe(true)
+  })
+
+  it('never lowers progress for the same TV episode but allows moving to a new episode', async () => {
+    const { upsert } = useContinueWatchingStore.getState()
+    const show: Partial<ContinueWatchingItem> = {
+      content_id: 1399,
+      content_type: 'tv',
+      title: 'Game of Thrones',
+      season_number: 1,
+      episode_number: 1,
+      episode_title: 'Winter Is Coming',
+      progress_seconds: 600,
+      duration_seconds: 3000,
+      progress_percentage: 20,
+      is_completed: false,
+    }
+
+    await upsert(show, false)
+    await upsert({ ...show, progress_seconds: 5, progress_percentage: 0 }, false)
+    expect(useContinueWatchingStore.getState().items[0].progress_seconds).toBe(600)
+
+    await upsert(
+      { ...show, episode_number: 2, episode_title: 'The Kingsroad', progress_seconds: 0, progress_percentage: 0 },
+      false
+    )
+    const moved = useContinueWatchingStore.getState().items[0]
+    expect(moved.episode_number).toBe(2)
+    expect(moved.progress_seconds).toBe(0)
+  })
+
+  it('marks hasLoaded after a guest fetch and recovers from a non-array cache', async () => {
+    expect(useContinueWatchingStore.getState().hasLoaded).toBe(false)
+    localStorage.setItem('continueWatching', JSON.stringify({ not: 'an array' }))
+
+    await useContinueWatchingStore.getState().fetch(false)
+
+    expect(useContinueWatchingStore.getState().hasLoaded).toBe(true)
+    expect(useContinueWatchingStore.getState().items).toEqual([])
+  })
+
+  it('clears signed-in continue watching on 401 instead of falling back to guest data', async () => {
+    localStorage.setItem(
+      'continueWatching',
+      JSON.stringify([{ content_id: 1, content_type: 'movie', title: 'Guest Entry', progress_seconds: 50 }])
+    )
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: false,
+      status: 401,
+      json: async () => ({ error: 'Session expired' }),
+    })))
+
+    try {
+      await useContinueWatchingStore.getState().fetch(true)
+      expect(useContinueWatchingStore.getState().items).toEqual([])
+      expect(useContinueWatchingStore.getState().hasLoaded).toBe(true)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('ignores an in-flight signed-in response after the session is cleared', async () => {
+    let resolveResponse: (value: { ok: boolean; json: () => Promise<unknown[]> }) => void = () => {}
+    const pending = new Promise<{ ok: boolean; json: () => Promise<unknown[]> }>((resolve) => {
+      resolveResponse = resolve
+    })
+    const fetchMock = vi.fn(() => pending)
+    vi.stubGlobal('fetch', fetchMock)
+
+    try {
+      const request = useContinueWatchingStore.getState().fetch(true)
+      await Promise.resolve()
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+
+      // Simulate sign-out / account change clearing the store while in flight.
+      useContinueWatchingStore.getState().clear()
+      resolveResponse({
+        ok: true,
+        json: async () => [{ content_id: 1, content_type: 'movie', title: 'Old Account Entry' }],
+      })
+      await request
+
+      expect(useContinueWatchingStore.getState().items).toEqual([])
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
 })

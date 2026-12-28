@@ -31,7 +31,7 @@ export interface Movie {
   videos: {
     results: Video[];
   };
-  similar: {
+  recommendations?: {
     results: Movie[];
   };
   images: {
@@ -58,7 +58,7 @@ export interface TVShow {
   videos: {
     results: Video[];
   };
-  similar: {
+  recommendations?: {
     results: TVShow[];
   };
   images: {
