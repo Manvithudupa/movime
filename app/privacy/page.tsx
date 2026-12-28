@@ -109,9 +109,10 @@ export default function PrivacyPolicy() {
               </p>
               <div className="bg-white/5 border border-white/10 rounded-lg p-4 mb-4">
                 <p className="text-yellow-200 text-sm">
-                  <strong>Security Notice:</strong> Some streaming sources may require disabled iframe 
-                  sandboxing, which could expose you to third-party tracking. We recommend using ad-blockers 
-                  and privacy-focused browsers for enhanced protection.
+                  <strong>Security Notice:</strong> Third-party streaming sources are loaded directly without
+                  iframe sandboxing (they refuse to play when sandboxed), so they may set their own cookies
+                  or collect tracking data. We recommend using ad-blockers and privacy-focused browsers for
+                  enhanced protection.
                 </p>
               </div>
             </section>

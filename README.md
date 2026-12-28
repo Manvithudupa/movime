@@ -26,17 +26,17 @@
 
 ## ✨ Features
 
-- **🎥 Multi-Source Streaming** — Watch content from 8 verified embed providers with automatic source switching
+- **🎥 Multi-Source Streaming** — Watch content from 7 verified embed providers with a manual source switcher
 - **📺 TV Shows & Seasons** — Browse episodes with season selectors and episode detail cards
-- **🐱 Anime Integration** — Dedicated anime section with AniList+TMDB cross-referencing for accurate season/episode mapping
+- **🐱 Anime Integration** — Dedicated anime section using TMDB's real seasons and episodes (no renumbering)
 - **🏠 Anime Hero Banner** — Dedicated anime hero carousel with trailers, genre chips, and watchlist controls
-- **🔍 Smart Search** — Full-text search with relevance scoring, live autocomplete, recent searches, trending suggestions, sorting (popularity/rating/year/title), and adult content filtering
+- **🔍 Smart Search** — Typo-tolerant full-text search (fallback queries + cached popular/top-rated pool + Damerau-Levenshtein ranking + "Showing results for X"), Unicode-aware matching, live autocomplete sharing the same pipeline, recent searches, trending suggestions, sorting (popularity/rating/year/title), and adult content filtering
 - **🔖 Watch Later** — Save content with status tracking (Watching, Completed, Plan to Watch, Dropped), synced across devices via Supabase
 - **⚙️ Cross-Device Settings** — Preferred source, default quality, and auto-play preferences sync across devices via Supabase (guests still use localStorage)
 - **⏯️ Continue Watching** — Auto-resume playback from where you left off with progress persistence. The **PLAY** button on a detail page resumes the last episode you were on, and the watch page keeps `season`/`episode` in the URL so refreshing or sharing a link returns to the exact episode instead of restarting at S1E1
 - **👤 User Accounts** — Supabase-powered authentication with profile management (avatar, bio, anime character picker)
 - **📱 Progressive Web App** — Installable on mobile and desktop with offline service worker
-- **🔄 Source Fallback** — Automatic source switching if a provider fails
+- **🔄 Manual Source Switching** — Pick another embed source from the Sources panel if playback fails (broken cross-origin embeds cannot be detected reliably)
 - **🔞 Content Filtering** — Adult content and blocked content filtering for a safe experience
 - **📈 Trending & Categories** — Dedicated Movies, TV Shows, and Anime pages plus Hollywood, Bollywood, Netflix Originals, and Amazon Prime sections
 - **🏷️ Genre Browsing** — Genre filters built into the search page (`/search?genre=[id]&type=movie|tv`): a browse-by-genre landing when search is empty, a Movies/TV toggle, genre chips, and infinite scroll — plus quick genre chips on the Movies and TV pages
@@ -51,7 +51,7 @@
 
 ## 🛡️ Security & performance hardening
 
-A focused pass on the API surface and delivery, verified by typecheck, lint, unit tests (71 passing) and a production build.
+A focused pass on the API surface and delivery, verified by typecheck, lint, unit tests (122 passing) and a production build.
 
 - **Shared input validation** — `lib/validation.ts` centralises `parseContentId` and the playback-settings value checks, with unit tests. `Number()` + `Number.isSafeInteger` replaces `parseInt`, so ids like `"12abc"` no longer truncate to `12`, and negative/overflowing ids are rejected up front.
 - **No raw DB errors to clients** — API routes log database errors server-side and return a generic message instead of `error.message` (which could expose column or constraint names).
@@ -63,7 +63,7 @@ A focused pass on the API surface and delivery, verified by typecheck, lint, uni
 - **Root error boundary** — `app/error.tsx` keeps the site's shell and offers retry/home instead of a blank Next error screen when a page throws.
 - **Dependabot + security.txt** — weekly npm and GitHub Actions update PRs, plus `/.well-known/security.txt` for vulnerability reports.
 - **Bundle & navigation** — the announcement popup is code-split (`next/dynamic`), and content cards prefetch their detail page on hover/focus so navigation feels instant.
-- **Quieter logging** — the anime mapper's step-by-step `console.log` traces now route through a single `debugLog` switch that is silent in production builds.
+- **Quieter logging** — verbose request traces route through a single `debugLog` switch that is silent in production builds.
 
 ---
 
@@ -74,7 +74,7 @@ A full codebase pass fixed the following (each verified by typecheck, lint, unit
 - **Episode tracking** — Changing episode/season on `/watch` now updates the URL (via `router.replace`, no history spam) so refreshes, shares, and the Continue Watching entry point at the episode actually being watched. Progress for the new episode starts from zero instead of inheriting the previous episode's watch time (which used to mark a fresh episode as already finished).
 - **Resume everywhere** — The detail page's **PLAY** button resumes from Continue Watching (`getResumeItem`) instead of always starting at S1E1; the RESUME chip and PLAY share one lookup so they can never disagree.
 - **Content filtering** — Adult-content keywords are matched on word boundaries, so legitimate titles that merely contain a keyword (`Sex Education`, `Essex Boys`, `Middlesex`, `Adulthood`) are no longer hidden. Search only lifts the metadata filter for an explicit whole-word adult query, not for words like "adulting".
-- **Season lists** — Detail and watch pages build their season tabs/selectors from the show's real season list, so shows with gaps in numbering (and AniList-remapped anime) no longer offer seasons that don't exist.
+- **Season lists** — Detail and watch pages build their season tabs/selectors from TMDB's real season list and episodes, so shows with gaps in numbering and long-running anime use the actual TMDB seasons without renumbering.
 - **Anime hero** — Clamps its slide index, so a shrinking content list can no longer crash or blank the banner.
 - **Watchlist** — Status badges keep readable contrast, guest status changes persist to `localStorage` (matching on `content_id` as well as `id`), and the API rejects malformed `content_id` values on `PATCH`/`DELETE` with a `400` instead of a misleading `404`.
 - **Hero PLAY** — Derives the media type from the item instead of assuming `movie`.
@@ -107,7 +107,7 @@ A design pass tightened the interface into a strict black-and-white system. Veri
 | `/tv` | Dedicated TV Shows page with infinite scroll |
 | `/anime` | Dedicated Anime page with anime hero banner and infinite scroll |
 | `/details?id=&type=` | Content detail page with poster, info, watchlist management, season/episode browser, recommendations |
-| `/watch?id=&type=` | Watch page with iframe-based video player and source selector sidebar |
+| `/watch?id=&type=` | Watch page with iframe-based video player and manual source selector |
 | `/search` | Search with genre browsing (genre chips, Movies/TV toggle), sorting (relevance, popularity, rating, year, title), and infinite scroll. Legacy `/genres` and `/genre/[id]` URLs redirect here |
 | `/settings` | User preferences (preferred source, default quality, auto-play, data management) |
 | `/profile` | User profile management with anime character picker (requires authentication) |
@@ -158,7 +158,7 @@ A design pass tightened the interface into a strict black-and-white system. Veri
 | **Zustand** | Lightweight state management (watchlist, continue watching) |
 | **Framer Motion** | Page transitions, card hover animations, hero carousels, skeleton loading |
 | **TMDB API** | Movie/TV/anime metadata, images, recommendations |
-| **AniList API** | Anime character search, season breakdown, episode mapping |
+| **AniList API** | Anime character search (profile avatars) |
 | **Resend** | Transactional email for the contact form |
 | **Sentry** | Error monitoring (client + server) — optional, enabled via `NEXT_PUBLIC_SENTRY_DSN` |
 | **Vitest** | Unit tests for lib logic, stores, and rate limiting |
@@ -168,7 +168,7 @@ A design pass tightened the interface into a strict black-and-white system. Veri
 
 ### Streaming Providers (iframe embed)
 
-The platform aggregates from **8 verified embed providers** (each re-checked in November 2026): CinemaOS, VidNest, MappleTV, VidSpark, VidLink, VidZee, FilmU, and VidRift. Dead or unembeddable providers are removed rather than shipped broken.
+The platform aggregates from **7 verified embed providers**: CinemaOS, VidNest, MappleTV, VidLink, VidZee, FilmU, and VidRift. Dead or unembeddable providers are removed rather than shipped broken (VidSpark was removed in December 2026 after its domain stopped resolving).
 
 ---
 
@@ -194,7 +194,7 @@ flowchart LR
     ANI[(AniList GraphQL)]
     SUP[(Supabase<br/>Auth + Postgres)]
     RES[(Resend Email)]
-    EMB[8 Embed Providers<br/>iframe players]
+    EMB[7 Embed Providers<br/>iframe players]
 
     UI -->|fetch content| CACHE
     CACHE -->|GET /api/tmdb/...| PXY
@@ -214,9 +214,9 @@ flowchart LR
 
 1. **Content browsing** — Pages (`/`, `/movies`, `/tv`, `/anime`, `/search`) call fetch helpers in `lib/utils.ts`, which go through the server-side `/api/tmdb` proxy (the API key is injected server-side and never ships in the client bundle) with a layered cache (in-memory + localStorage, 10-min TTL) and in-flight request deduplication. Results are filtered (adult/blocked content) before rendering.
 
-2. **Anime mapping** — `fetchContentDetails` detects anime (genre/keyword/JP origin) and cross-references **AniList + TMDB** in `lib/animeMapper.ts` to produce accurate season/episode breakdowns, falling back to plain TMDB data when mapping fails.
+2. **Anime seasons** — `fetchContentDetails` and `fetchSeasonDetails` use TMDB's real seasons and episodes directly for every show, including long-running shows such as One Piece and multi-season shows such as Attack on Titan. There is no AniList or guessed renumbering; old continue-watching entries with invalid season/episode values fall back safely.
 
-3. **Watching** — The `/watch` page builds an embed URL from the selected source in `lib/sources.ts` (8 verified providers — dead providers are removed) and renders it in an iframe. Sources flagged `requiresNoSandbox` play unsandboxed (they refuse to play sandboxed); the rest are sandboxed for security. If a source fails, `handleSourceFailure` automatically falls back to the next provider. Progress is saved to the Continue Watching store.
+3. **Watching** — The `/watch` page builds an embed URL from the selected source in `lib/sources.ts` (7 verified providers — dead providers are removed) and renders it in an iframe. Embeds are not sandboxed because the providers refuse to play when sandboxed. Broken cross-origin embeds cannot be detected reliably, so source switching is manual. Saved progress for the same movie/episode is loaded before the first save, and TV progress is only saved after the real season/episode is resolved. Recommendations use TMDB `recommendations` with a genre/language discover fallback (`lib/recommendations.ts`).
 
 4. **User data** — Zustand stores (`lib/store.ts`) hold watchlist and continue-watching state optimistically, then sync to Supabase via `/api/watchlist` and `/api/continue-watching`. Profiles live in `AuthProvider` and are updated via `/api/user/profile`. Guests use localStorage; signed-in users sync across devices.
 
@@ -413,14 +413,16 @@ movime/
 │   └── Toaster.tsx                # Toast notifications (sonner)
 ├── lib/
 │   ├── __tests__/       # Unit tests (Vitest)
-│   ├── animeMapper.ts   # AniList + TMDB anime season mapping
 │   ├── contentMeta.ts   # Per-page SEO metadata helpers
+│   ├── recommendations.ts # Shared recommendations filtering/ranking helper
 │   ├── rateLimit.ts     # API rate limiting
 │   ├── requestGuard.ts  # Same-origin & CSRF request guards
 │   ├── resend.ts        # Lazy Resend client
 │   ├── routes.ts        # View -> route mapping
 │   ├── settings.ts      # Playback settings (localStorage + server sync)
-│   ├── sources.ts       # 16 available embed streaming sources
+│   ├── sources.ts       # 7 verified embed streaming sources
+│   ├── searchFilter.ts  # Typo-tolerant shared search pipeline
+│   ├── watchProgress.ts # TV season/episode resume helpers
 │   ├── store.ts         # Zustand stores (watchlist, continue watching)
 │   ├── supabase/
 │   │   ├── client.ts    # Supabase browser client
@@ -469,8 +471,8 @@ movime/
 
 ### Search Tips
 
-- Type any movie/TV show/anime name
-- Search results are relevance-sorted
+- Type any movie/TV show/anime name — common typos are tolerated (`intersteller`, `inceptoin`, `avengres`, `spiderman`, `the dark nigth`, `demon slyer`)
+- Search results are relevance-sorted; typo corrections show "Showing results for X"
 - Use the sort menu to sort by popularity, rating, year, or title
 - Click a genre chip (or a section on the empty search page's browse-by-genre landing) to browse everything in that genre, with a Movies/TV toggle and infinite scroll
 - Content is filtered for appropriate audiences by default
@@ -478,8 +480,8 @@ movime/
 ### Anime Viewing
 
 - Navigate to the **Anime** page (or the Anime section on the homepage)
-- Click any anime to see details with enhanced season/episode breakdown
-- Anime episode data is cross-referenced between TMDB and AniList for accurate mapping
+- Click any anime to see details with TMDB's real seasons and episodes
+- Anime playback uses the same real TMDB season and episode numbers as the embed providers (no AniList renumbering)
 
 ---
 
@@ -494,7 +496,6 @@ Edit `lib/sources.ts` to add or remove embed providers:
   id: 'mysource',
   name: 'My Source',
   isFrench: false,
-  requiresNoSandbox: true, // set false for secure mode filtering
   playerType: 'embed',
   urls: {
     movie: 'https://example.com/embed/movie/{id}',
@@ -503,7 +504,7 @@ Edit `lib/sources.ts` to add or remove embed providers:
 }
 ```
 
-The `{id}`, `{season}`, and `{episode}` placeholders are automatically replaced. `requiresNoSandbox: true` sources play unsandboxed (they refuse to play when sandboxed), and `playerType` is `'embed'` for iframe embeds or `'native'` for native players.
+The `{id}`, `{season}`, and `{episode}` placeholders are automatically replaced. Embeds are rendered without a sandbox attribute (these providers refuse to play when sandboxed), and `playerType` is `'embed'` for iframe embeds or `'native'` for native players.
 
 ### Image Proxy
 

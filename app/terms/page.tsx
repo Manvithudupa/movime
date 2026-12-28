@@ -126,7 +126,7 @@ export default function TermsOfService() {
                 <div className="bg-white/5 border border-white/10 rounded-lg p-4">
                   <h4 className="text-yellow-200 font-medium mb-2">Security Notice</h4>
                   <p className="text-yellow-200 text-sm leading-relaxed">
-                    Some streaming sources may require disabled iframe sandboxing, which could expose you to:
+                    Third-party streaming sources are loaded directly without iframe sandboxing (the providers refuse to play when sandboxed). They may expose you to:
                   </p>
                   <ul className="list-disc list-inside text-yellow-200 text-sm space-y-1 mt-2">
                     <li>Third-party advertisements and pop-ups</li>

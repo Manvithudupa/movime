@@ -48,7 +48,7 @@ This document catalogs every technology, tool, library, and skill used in the Mo
 ### API Skills
 
 - **TMDB API** — Movie/TV metadata, trending, discover, search, recommendations, season details, content ratings, release dates
-- **AniList GraphQL API** — Anime search, character search, episode counts, season breakdown via GraphQL queries
+- **AniList GraphQL API** — Anime character search for profile avatars via GraphQL queries
 - **FlixHQ API** — Movie/TV/anime streaming sources, episode IDs, subtitles
 - **HiAnime API** — Anime streaming sources with sub/dub, intro/outro skip times
 - **AnimePahe API** — Anime streaming sources with session-based episode access
@@ -165,18 +165,19 @@ This document catalogs every technology, tool, library, and skill used in the Mo
 
 ## 🔌 Streaming Sources (lib/sources.ts)
 
-**8 verified embed providers** for movies and TV shows (re-audited November 2026; dead or unembeddable providers are removed — see `lib/sources.ts`):
+**7 verified embed providers** for movies and TV shows (dead or unembeddable providers are removed — see `lib/sources.ts`):
 
-| Source | Domain | Type | Sandbox |
-|--------|--------|------|---------|
-| CinemaOS | cinemaos.in | Movie/TV | Requires NoSandbox |
-| VidNest | vidnest.fun | Movie/TV | Requires NoSandbox |
-| MappleTV | mapple.rip | Movie/TV | Requires NoSandbox |
-| VidSpark | vidspark.to | Movie/TV | Requires NoSandbox |
-| VidLink | vidlink.pro | Movie/TV | Requires NoSandbox |
-| VidZee | player.vidzee.wtf | Movie/TV | Requires NoSandbox |
-| FilmU | embed.filmu.in | Movie/TV | Requires NoSandbox |
-| VidRift | embed.vidrift.net | Movie/TV | Requires NoSandbox |
+Embeds are rendered without iframe sandboxing because these providers refuse to play when sandboxed. Users switch sources manually from the watch page.
+
+| Source | Domain | Type |
+|--------|--------|------|
+| CinemaOS | cinemaos.in | Movie/TV |
+| VidNest | vidnest.fun | Movie/TV |
+| MappleTV | mapple.rip | Movie/TV |
+| VidLink | vidlink.pro | Movie/TV |
+| VidZee | player.vidzee.wtf | Movie/TV |
+| FilmU | embed.filmu.in | Movie/TV |
+| VidRift | embed.vidrift.net | Movie/TV |
 
 ### Anime Streaming Providers (server-side)
 
@@ -197,7 +198,7 @@ This document catalogs every technology, tool, library, and skill used in the Mo
 | Popular TV | TMDB `/tv/popular` | Adult filter |
 | Hollywood | TMDB discover (en, US region) | Adult filter, blocked IDs |
 | Bollywood | TMDB discover (hi, IN region) | Adult filter, blocked IDs |
-| Anime | TMDB discover (genre 16, JP) + AniList enhancement | Adult filter, blocked IDs |
+| Anime | TMDB discover (genre 16, JP) | Adult filter, blocked IDs |
 | Netflix | TMDB watch provider 8 + company 2452 fallback | Adult filter, blocked IDs |
 | Amazon Prime | TMDB watch provider 119 + company 1024 + genre fallback | Adult filter, blocked IDs |
 
@@ -206,7 +207,7 @@ This document catalogs every technology, tool, library, and skill used in the Mo
 - **Adult Content Filter** — Keyword-based (title + overview) and rating-based (`adult` flag), genre-based heuristics
 - **Blocked Movie IDs** — Predefined list of 50+ blocked content IDs
 - **Anime Detection** — Genre (animation) + keyword (anime/manga) + origin country (JP) heuristics
-- **Anime Enhancement** — When anime detected, fetches AniList data for accurate season/episode mapping
+- **Anime Seasons** — Uses TMDB's real seasons and episodes directly; no AniList or guessed renumbering. Old continue-watching entries with invalid season/episode numbers fall back safely.
 
 ---
 
@@ -237,7 +238,7 @@ This document catalogs every technology, tool, library, and skill used in the Mo
 - Supabase RLS ensures users can only access their own data
 - Session refresh via middleware (handles expired sessions)
 - Content Security Policy headers via Next.js config
-- iframe sandboxing for embed sources (`allow-scripts`, `allow-same-origin`, etc.)
+- Embeds are NOT sandboxed because the providers refuse to play in a sandboxed iframe; users switch sources manually and are advised to use an ad-blocker
 - Adult content filtering on all API responses
 - Service worker only registers on localhost or HTTPS
 

@@ -91,10 +91,11 @@ export default function AboutPage() {
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
                 </svg>
               </div>
-              <h3 className="text-xl font-bold mb-3 text-white">Security First</h3>
+              <h3 className="text-xl font-bold mb-3 text-white">Transparency &amp; Safety</h3>
               <p className="text-gray-400">
-                Smart iframe sandboxing blocks popup ads, and we recommend installing <strong>uBlock Origin</strong> 
-                (free, open-source) for the cleanest ad-free streaming experience on third-party sources.
+                Third-party embeds are loaded without iframe sandboxing because the providers refuse to play
+                when sandboxed. They may show ads or pop-ups. We recommend installing <strong>uBlock Origin</strong>
+                (free, open-source) and switching sources manually if one does not load.
               </p>
             </div>
 

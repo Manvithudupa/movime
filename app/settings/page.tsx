@@ -175,12 +175,12 @@ export default function SettingsPage() {
                   >
                     {availableSources.map(source => (
                       <option key={source.id} value={source.id}>
-                        {source.name} {source.requiresNoSandbox ? '(Embed - Unrestricted)' : '(Embed - Sandboxed)'}
+                        {source.name} (Embed)
                       </option>
                     ))}
                   </select>
                   <p className="text-sm text-gray-400 mt-1">
-                    Default video source for playback
+                    Default playback source. Embeds are not sandboxed and may show ads; switch sources manually if one does not work.
                   </p>
                 </div>
 
