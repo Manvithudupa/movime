@@ -9,7 +9,7 @@ import { motion, AnimatePresence } from 'framer-motion'
 import { useAuth } from '@/components/AuthProvider'
 import Navbar from '@/components/Navbar'
 import Footer from '@/components/Footer'
-import { TMDB_IMAGE_BASE_URL, getLocalStorage, setLocalStorage } from '@/lib/utils'
+import { TMDB_IMAGE_BASE_URL, getLocalWatchLater, setLocalStorage } from '@/lib/utils'
 import { useWatchlistStore } from '@/lib/store'
 import { SkeletonWatchlist } from '@/components/SkeletonWatchlist'
 
@@ -21,6 +21,13 @@ const STATUS_OPTIONS = [
 ] as const
 
 type WatchStatus = typeof STATUS_OPTIONS[number]['value']
+
+// Guest entries may hold either a TMDB path or a full image URL.
+const getPosterSrc = (posterPath: string | null | undefined): string | null => {
+  if (!posterPath) return null
+  if (/^https?:\/\//i.test(posterPath)) return posterPath
+  return `${TMDB_IMAGE_BASE_URL}${posterPath.startsWith('/') ? posterPath : `/${posterPath}`}`
+}
 
 export default function WatchlistPage() {
   const router = useRouter()
@@ -68,7 +75,7 @@ export default function WatchlistPage() {
           setMessage(err.error || 'Failed to remove')
         }
       } else {
-        const saved = getLocalStorage('watchLater', [])
+        const saved = getLocalWatchLater()
         // Match on type as well as id — TMDB ids are only unique per media type.
         const updated = saved.filter((i: any) =>
           !((i.id === item.content_id || i.content_id === item.content_id) &&
@@ -86,6 +93,7 @@ export default function WatchlistPage() {
   }
 
   const updateStatus = async (item: typeof items[number], newStatus: WatchStatus) => {
+    const previousStatus = item.status
     updateStatusInStore(item.content_id, newStatus, item.content_type)
     
     try {
@@ -102,11 +110,12 @@ export default function WatchlistPage() {
         if (response.ok) {
           setMessage(`Status changed to ${STATUS_OPTIONS.find(s => s.value === newStatus)?.label}`)
         } else {
-          const err = await response.json()
+          updateStatusInStore(item.content_id, previousStatus, item.content_type)
+          const err = await response.json().catch(() => ({}))
           setMessage(err.error || 'Failed to update status')
         }
       } else {
-        const saved = getLocalStorage('watchLater', [])
+        const saved = getLocalWatchLater()
         // Match on content_id + type — guest entries store both, and matching
         // only `id` would also rewrite the other media type sharing that id.
         const updated = saved.map((i: any) =>
@@ -120,6 +129,7 @@ export default function WatchlistPage() {
       }
     } catch (error) {
       console.error('Error updating status:', error)
+      updateStatusInStore(item.content_id, previousStatus, item.content_type)
       setMessage('Failed to update status')
     }
     setTimeout(() => setMessage(null), 2500)
@@ -316,13 +326,9 @@ export default function WatchlistPage() {
                 {/* Poster */}
                 <Link href={`/details?id=${item.content_id}&type=${item.content_type}`}>
                   <div className="relative aspect-[2/3] overflow-hidden rounded-t-lg">
-                    {item.poster_path ? (
+                    {getPosterSrc(item.poster_path) ? (
                       <Image
-                        src={
-                          item._source === 'api'
-                            ? `${TMDB_IMAGE_BASE_URL}${item.poster_path}`
-                            : item.poster_path
-                        }
+                        src={getPosterSrc(item.poster_path)!}
                         alt={item.title}
                         fill
                         className="object-cover group-hover:scale-105 transition-transform duration-300"

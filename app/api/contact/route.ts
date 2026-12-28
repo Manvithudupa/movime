@@ -19,6 +19,7 @@ const MAX_SUBJECT = 200
 const MAX_MESSAGE = 5000
 const MAX_EMAIL = 254
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+const VALID_INQUIRY_TYPES = ['general', 'support', 'bug', 'feature', 'privacy', 'other']
 
 // POST /api/contact - Send a contact form submission via Resend
 export async function POST(request: NextRequest) {
@@ -49,7 +50,7 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    if (type !== undefined && typeof type !== 'string') {
+    if (type !== undefined && (typeof type !== 'string' || !VALID_INQUIRY_TYPES.includes(type))) {
       return NextResponse.json({ error: 'Invalid inquiry type' }, { status: 400 })
     }
 

@@ -25,8 +25,14 @@ export default function LoginPage() {
     if (params.get('passwordReset') === 'true') {
       setJustReset(true)
     }
+    const callbackError = params.get('error')
+    if (callbackError === 'auth_callback_error') {
+      setError('Sign-in failed or the link expired. Please try again.')
+    } else if (callbackError) {
+      setError('Sign-in failed. Please try again.')
+    }
     // Clean the URL without a full page reload
-    if (params.get('verified') === 'true' || params.get('passwordReset') === 'true') {
+    if (params.get('verified') === 'true' || params.get('passwordReset') === 'true' || callbackError) {
       const cleanUrl = window.location.pathname
       window.history.replaceState({}, '', cleanUrl)
     }

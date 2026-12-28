@@ -13,15 +13,15 @@ import {
   fetchAnimeContent,
   fetchNetflixContent,
   fetchAmazonPrimeContent,
-  searchContent, 
-  getLocalStorage,
+  getLocalWatchLater,
   setLocalStorage,
   blockedMovieIds,
   filterAdultContent
 } from '@/lib/utils';
+import { searchWithFallback } from '@/lib/searchFilter';
 import type { ContentItem } from '@/lib/types';
 import { useAuth } from '@/components/AuthProvider';
-import { useWatchlistStore, useContinueWatchingStore } from '@/lib/store';
+import { useWatchlistStore, useContinueWatchingStore, type WatchlistItem } from '@/lib/store';
 import HeroSection from '@/components/HeroSection';
 import Navbar from '@/components/Navbar';
 import ContentSection from '@/components/ContentSection';
@@ -43,6 +43,7 @@ function HomePageContent() {
   const [amazonPrimeContent, setAmazonPrimeContent] = useState<ContentItem[]>([]);
   const [searchResults, setSearchResults] = useState<ContentItem[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
+  const [searchCorrection, setSearchCorrection] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [selectedGenre, setSelectedGenre] = useState('all');
@@ -62,6 +63,8 @@ function HomePageContent() {
   
   // Ref to track if we're loading more content
   const isLoadingMoreRef = useRef(false);
+  // Guards against older search responses overwriting newer ones or clearing loading.
+  const searchRequestRef = useRef(0);
 
   useEffect(() => {
     loadContent();
@@ -76,12 +79,18 @@ function HomePageContent() {
   }, [currentView]);
 
   useEffect(() => {
-    if (searchQuery) {
-      const timer = setTimeout(() => {
-        handleSearch();
-      }, 500);
-      return () => clearTimeout(timer);
+    const query = searchQuery.trim();
+    setSearchCorrection(null);
+    if (!query) {
+      searchRequestRef.current++;
+      setSearchResults([]);
+      setLoading(false);
+      return;
     }
+    const timer = setTimeout(() => {
+      handleSearch();
+    }, 500);
+    return () => clearTimeout(timer);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchQuery]);
 
@@ -144,7 +153,7 @@ function HomePageContent() {
           (movie: any) => !blockedMovieIds.includes(movie.id.toString())
         ) || [],
         false
-      ) as ContentItem[];
+      ) as unknown as ContentItem[];
 
       const filteredAmazonPrime = filterAdultContent(
         amazonPrimeData.results?.filter(
@@ -167,8 +176,13 @@ function HomePageContent() {
     }
   };
 
-  // Helper to re-add an item to the store when an optimistic remove fails
-  const rollbackWatchlistItem = useCallback((item: ContentItem, contentType: string) => {
+  // Helper to re-add an item to the store when an optimistic remove fails.
+  // Preserve the previous entry (including its status) when there was one.
+  const rollbackWatchlistItem = useCallback((item: ContentItem, contentType: string, previousItem?: WatchlistItem) => {
+    if (previousItem) {
+      addItemToStore({ ...previousItem, content_type: contentType as 'movie' | 'tv' })
+      return
+    }
     addItemToStore({
       id: item.id,
       content_id: item.id as number,
@@ -182,7 +196,7 @@ function HomePageContent() {
   }, [addItemToStore])
 
   const toggleLocalWatchlist = useCallback((item: ContentItem, contentType: string, wasInList: boolean) => {
-    const saved = getLocalStorage('watchLater', []);
+    const saved = getLocalWatchLater();
     const itemId = item.id;
     if (wasInList) {
       // Match on type as well as id — TMDB ids are only unique per media type.
@@ -217,10 +231,11 @@ function HomePageContent() {
 
     // Check if item already exists before optimistic update. Match on type as
     // well as id — a movie and a TV show can share the same TMDB id.
-    const exists = watchLater.some(
+    const existingItem = watchLater.find(
       (w: any) =>
         (w.id === itemId || w.content_id === itemId) && w.content_type === contentType
     );
+    const exists = Boolean(existingItem);
     
     // Optimistically update the store
     if (exists) {
@@ -259,14 +274,14 @@ function HomePageContent() {
           console.error('Watchlist API error:', result.error);
           // API failed - reverse the optimistic update
           if (exists) {
-            rollbackWatchlistItem(item, contentType);
+            rollbackWatchlistItem(item, contentType, existingItem);
           }
         }
       } catch (error) {
         console.error('Error updating watchlist:', error);
         // API call failed - reverse the optimistic update
         if (exists) {
-          rollbackWatchlistItem(item, contentType);
+          rollbackWatchlistItem(item, contentType, existingItem);
         }
       }
     } else {
@@ -362,34 +377,29 @@ function HomePageContent() {
   };
 
   const handleSearch = async () => {
-    if (!searchQuery.trim()) {
+    const query = searchQuery.trim();
+    const requestId = ++searchRequestRef.current;
+    if (!query) {
       setSearchResults([]);
+      setSearchCorrection(null);
+      setLoading(false);
       return;
     }
 
     setLoading(true);
     try {
-      const results = await searchContent(searchQuery);
-      
-      // Multi-search can return people/companies — only keep watchable titles
-      // so cards link to valid /details and /watch pages.
-      // Always filter by item metadata (genre_ids, adult flag, title keywords)
-      // rather than bypassing based on the user's search query, which could
-      // cause false positives for legitimate titles like "Adult Swim".
-      const filteredResults = filterAdultContent(
-        results.results?.filter(
-          (item: any) =>
-            !blockedMovieIds.includes(item.id.toString()) &&
-            (item.media_type === 'movie' || item.media_type === 'tv')
-        ) || [],
-        false
-      ) as ContentItem[];
-      
-      setSearchResults(filteredResults);
+      // Same shared typo-tolerant search pipeline as /search and autocomplete.
+      const { results, correction } = await searchWithFallback(query);
+      if (requestId !== searchRequestRef.current) return;
+      setSearchResults(results as unknown as ContentItem[]);
+      setSearchCorrection(correction);
     } catch (error) {
+      if (requestId !== searchRequestRef.current) return;
       console.error('Error searching:', error);
+      setSearchResults([]);
+      setSearchCorrection(null);
     } finally {
-      setLoading(false);
+      if (requestId === searchRequestRef.current) setLoading(false);
     }
   };
 
@@ -714,6 +724,11 @@ function HomePageContent() {
                   {currentView === 'amazonprime' && 'Amazon Prime Video'}
                   {currentView === 'search' && `Results for "${searchQuery}"`}
                 </h2>
+                {currentView === 'search' && searchCorrection && (
+                  <p className="text-sm text-gray-400 mt-1">
+                    Showing results for &ldquo;{searchCorrection}&rdquo;
+                  </p>
+                )}
               </div>
               
               {/* Content grid */}

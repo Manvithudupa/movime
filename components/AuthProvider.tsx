@@ -1,6 +1,6 @@
 'use client'
 
-import React, { createContext, useContext, useEffect, useState, useRef } from 'react'
+import React, { createContext, useCallback, useContext, useEffect, useState, useRef } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import type { User } from '@supabase/supabase-js'
 import { useWatchlistStore, useContinueWatchingStore } from '@/lib/store'
@@ -121,13 +121,47 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
   const [profile, setProfile] = useState<Profile | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const supabaseRef = useRef(getSupabaseClient())
+  // Tracks which account's data is currently active so a slow profile response
+  // from a previous account can never overwrite the new account's profile.
+  const previousUserIdRef = useRef<string | null>(null)
+  const activeUserIdRef = useRef<string | null>(null)
 
-  const fetchProfile = async (userId: string, skipCache = false) => {
+  const clearProfileCaches = useCallback(() => {
+    if (typeof window === 'undefined') return
+    const keys = Object.keys(window.localStorage)
+    keys.filter(k => k.startsWith(CACHE_KEY_PROFILE)).forEach(k => window.localStorage.removeItem(k))
+  }, [])
+
+  // Clears account-scoped state when the signed-in identity changes or the
+  // session expires. Guest -> signed-in keeps guest localStorage as a fallback
+  // but drops in-memory guest lists so the account's fetch is not skipped.
+  const syncIdentity = useCallback((nextUser: User | null) => {
+    const prevId = previousUserIdRef.current
+    const nextId = nextUser?.id ?? null
+    if (prevId !== nextId) {
+      setProfile(null)
+      if (prevId !== null) {
+        useWatchlistStore.getState().clear()
+        useContinueWatchingStore.getState().clear()
+        removeCachedData(CACHE_KEY_USER)
+        clearProfileCaches()
+      } else if (nextId !== null) {
+        useWatchlistStore.getState().clear()
+        useContinueWatchingStore.getState().reset()
+      }
+      previousUserIdRef.current = nextId
+    }
+    activeUserIdRef.current = nextId
+    setUser(nextUser)
+  }, [clearProfileCaches])
+
+  const fetchProfile = useCallback(async (userId: string, skipCache = false) => {
+    if (activeUserIdRef.current !== userId) return
     // Try cache first
     if (!skipCache) {
       const cachedProfile = getCachedData<Profile>(`${CACHE_KEY_PROFILE}_${userId}`);
       if (cachedProfile) {
-        setProfile(cachedProfile);
+        if (activeUserIdRef.current === userId) setProfile(cachedProfile);
         return;
       }
     }
@@ -139,7 +173,7 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
         .eq('id', userId)
         .single()
       
-      if (data) {
+      if (data && activeUserIdRef.current === userId) {
         const profileData = data as Profile;
         setProfile(profileData);
         setCachedData(`${CACHE_KEY_PROFILE}_${userId}`, profileData);
@@ -147,7 +181,7 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
     } catch (error) {
       console.error('Error fetching profile:', error)
     }
-  }
+  }, [])
 
   const refreshProfile = async () => {
     if (user) {
@@ -160,6 +194,8 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
     const cachedUser = getCachedData<{ id: string; email?: string; user_metadata?: Record<string, unknown> }>(CACHE_KEY_USER);
     if (cachedUser) {
       // Restore user from cache so the UI shows signed-in state instantly
+      previousUserIdRef.current = cachedUser.id
+      activeUserIdRef.current = cachedUser.id
       setUser({ ...cachedUser, aud: '', app_metadata: {}, created_at: '', role: '', updated_at: '' } as User);
 
       const cachedProfile = getCachedData<Profile>(`${CACHE_KEY_PROFILE}_${cachedUser.id}`);
@@ -171,9 +207,9 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
     // 2. Revalidate from Supabase in background
     supabaseRef.current.auth.getSession().then(({ data: { session } }: { data: { session: Record<string, any> | null } }) => {
       const currentUser = session?.user ?? null;
-      
+      syncIdentity(currentUser);
+
       if (currentUser) {
-        setUser(currentUser);
         // Cache user data
         setCachedData(CACHE_KEY_USER, {
           id: currentUser.id,
@@ -183,9 +219,6 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
         // Fetch profile (bypass cache to get latest)
         fetchProfile(currentUser.id, true);
       } else {
-        setUser(null);
-        setProfile(null);
-        // Clear cached data
         removeCachedData(CACHE_KEY_USER);
       }
 
@@ -201,8 +234,8 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
     // 3. Listen for auth changes
     const { data: { subscription } } = supabaseRef.current.auth.onAuthStateChange((_event: string, session: Record<string, any> | null) => {
       const currentUser = session?.user ?? null;
-      setUser(currentUser);
-      
+      syncIdentity(currentUser);
+
       if (currentUser) {
         setCachedData(CACHE_KEY_USER, {
           id: currentUser.id,
@@ -211,34 +244,27 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
         });
         fetchProfile(currentUser.id, true);
       } else {
-        setProfile(null);
         removeCachedData(CACHE_KEY_USER);
-        // Remove cached profile for any user
-        if (typeof window !== 'undefined') {
-          const keys = Object.keys(window.localStorage);
-          keys.filter(k => k.startsWith(CACHE_KEY_PROFILE)).forEach(k => window.localStorage.removeItem(k));
-        }
+        clearProfileCaches();
       }
-      
+
       setIsLoading(false);
     })
 
     return () => subscription.unsubscribe()
-  }, [])
+  }, [clearProfileCaches, fetchProfile, syncIdentity])
 
   const signOut = async () => {
     await supabaseRef.current.auth.signOut()
+    syncIdentity(null)
+    // Explicit cleanup as a safeguard if the auth event fired before signOut
+    // resolved (the stores may already be empty, which is harmless).
     setUser(null)
     setProfile(null)
     removeCachedData(CACHE_KEY_USER)
-    // Clear watchlist and continue watching stores
     useWatchlistStore.getState().clear()
     useContinueWatchingStore.getState().clear()
-    // Clear all cached profiles
-    if (typeof window !== 'undefined') {
-      const keys = Object.keys(window.localStorage);
-      keys.filter(k => k.startsWith(CACHE_KEY_PROFILE)).forEach(k => window.localStorage.removeItem(k));
-    }
+    clearProfileCaches()
   }
 
   return (

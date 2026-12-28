@@ -33,7 +33,7 @@ export async function GET(request: NextRequest) {
   if (
     slug.length === 0 ||
     slug.length > MAX_SEGMENTS ||
-    slug.some((segment) => !SEGMENT_RE.test(segment))
+    slug.some((segment) => segment === '.' || segment === '..' || !SEGMENT_RE.test(segment))
   ) {
     return NextResponse.json({ error: 'Invalid path' }, { status: 400 })
   }

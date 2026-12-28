@@ -198,25 +198,33 @@ export default function AnimeHero({
     >
       {/* Background images */}
       <div className="absolute inset-0">
-        {animeContent.slice(0, total).map((anime, index) => (
-          <div
-            key={anime.id}
-            className={`absolute inset-0 transition-opacity duration-700 ease-in-out ${
-              index === activeIndex ? 'opacity-100 kenburns' : 'opacity-0'
-            }`}
-          >
-            <Image
-              src={`https://image.tmdb.org/t/p/original${
-                isMobile ? anime.poster_path : anime.backdrop_path
+        {animeContent.slice(0, total).map((anime, index) => {
+          const imagePath =
+            (isMobile ? anime.poster_path : anime.backdrop_path) ||
+            anime.backdrop_path ||
+            anime.poster_path;
+          return (
+            <div
+              key={anime.id}
+              className={`absolute inset-0 transition-opacity duration-700 ease-in-out ${
+                index === activeIndex ? 'opacity-100 kenburns' : 'opacity-0'
               }`}
-              alt={getTitle(anime)}
-              fill
-              className="object-cover object-center"
-              priority={index === 0}
-              sizes="100vw"
-            />
-          </div>
-        ))}
+            >
+              {imagePath ? (
+                <Image
+                  src={`https://image.tmdb.org/t/p/original${imagePath}`}
+                  alt={getTitle(anime)}
+                  fill
+                  className="object-cover object-center"
+                  priority={index === 0}
+                  sizes="100vw"
+                />
+              ) : (
+                <div className="w-full h-full bg-white/5" />
+              )}
+            </div>
+          );
+        })}
         <div className="absolute inset-0 bg-gradient-to-r from-black/85 via-black/40 to-transparent" />
         <div className="absolute bottom-0 left-0 right-0 h-1/2 md:h-60 bg-gradient-to-t from-black via-black/60 to-transparent" />
       </div>

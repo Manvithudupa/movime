@@ -9,6 +9,11 @@ export const VIEW_ROUTES: Record<string, string> = {
   movies: '/movies',
   tv: '/tv',
   anime: '/anime',
+  search: '/search',
+  watchlist: '/watchlist',
+  history: '/history',
+  settings: '/settings',
+  profile: '/profile',
 };
 
 export const getViewPath = (view: string): string =>
