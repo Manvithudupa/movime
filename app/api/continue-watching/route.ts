@@ -29,10 +29,38 @@ export async function GET(request: NextRequest) {
       ? Math.min(Math.max(requestedLimit, 1), MAX_LIMIT)
       : DEFAULT_LIMIT
 
-    const { data, error } = await supabase
+    // Optional exact-title filter so the watch page can load saved progress
+    // even when the title is older than the default 20-row recent window.
+    const contentIdParam = searchParams.get('content_id')
+    const contentTypeParam = searchParams.get('content_type')
+    let filterContentId: number | null = null
+    let filterContentType: 'movie' | 'tv' | null = null
+    if (contentIdParam !== null) {
+      filterContentId = parseContentId(contentIdParam)
+      if (filterContentId === null) {
+        return NextResponse.json({ error: 'Invalid content_id' }, { status: 400 })
+      }
+    }
+    if (contentTypeParam !== null) {
+      if (contentTypeParam !== 'movie' && contentTypeParam !== 'tv') {
+        return NextResponse.json({ error: 'Invalid content_type' }, { status: 400 })
+      }
+      filterContentType = contentTypeParam
+    }
+
+    let query = supabase
       .from('continue_watching')
       .select('*')
       .eq('user_id', user.id)
+
+    if (filterContentId !== null) {
+      query = query.eq('content_id', filterContentId)
+    }
+    if (filterContentType !== null) {
+      query = query.eq('content_type', filterContentType)
+    }
+
+    const { data, error } = await query
       .order('updated_at', { ascending: false })
       .limit(limit)
 
@@ -143,7 +171,7 @@ export async function POST(request: NextRequest) {
     // rows (one per episode) still exist in the database.
     const { data: existingRows } = await supabase
       .from('continue_watching')
-      .select('id')
+      .select('*')
       .eq('user_id', user.id)
       .eq('content_id', numericContentId)
       .eq('content_type', content_type)
@@ -151,11 +179,31 @@ export async function POST(request: NextRequest) {
       .limit(1)
 
     const existing = existingRows?.[0]
+    const incomingSeason = content_type === 'tv' ? (season_number ?? null) : null
+    const incomingEpisode = content_type === 'tv' ? (episode_number ?? null) : null
+    const incomingCompleted = Boolean(is_completed)
 
     let result;
     let error;
 
     if (existing) {
+      const existingSeason = existing.season_number == null ? null : Number(existing.season_number)
+      const existingEpisode = existing.episode_number == null ? null : Number(existing.episode_number)
+      // One row per movie/show. A movie save always targets the same row; a TV
+      // save targets the same episode only when season/episode match.
+      const sameTarget = content_type === 'movie' ||
+        (existingSeason === incomingSeason && existingEpisode === incomingEpisode)
+      const existingSeconds = Number(existing.progress_seconds) || 0
+      const existingCompleted = Boolean(existing.is_completed)
+      const lowersProgress = safeProgress < existingSeconds
+      const clearsCompletion = existingCompleted && !incomingCompleted
+
+      // Never let a save for the same movie/episode lower progress or clear
+      // completion. A different episode may still replace the row below.
+      if (sameTarget && (lowersProgress || clearsCompletion)) {
+        return NextResponse.json({ success: true, item: existing })
+      }
+
       // Best-effort cleanup: remove any other stale rows for the same show/movie
       // (legacy duplicates from the old per-episode behavior) so updating the
       // most recent row can never collide with them.
@@ -175,13 +223,13 @@ export async function POST(request: NextRequest) {
           title,
           poster_path: poster_path || null,
           backdrop_path: backdrop_path || null,
-          season_number: content_type === 'tv' ? (season_number || null) : null,
-          episode_number: content_type === 'tv' ? (episode_number || null) : null,
+          season_number: incomingSeason,
+          episode_number: incomingEpisode,
           episode_title: content_type === 'tv' ? (episode_title || null) : null,
-          progress_seconds: progress_seconds || 0,
-          duration_seconds: duration_seconds || 0,
-          progress_percentage: is_completed ? 100 : progressPercent,
-          is_completed: is_completed || false,
+          progress_seconds: safeProgress,
+          duration_seconds: safeDuration,
+          progress_percentage: incomingCompleted ? 100 : progressPercent,
+          is_completed: incomingCompleted,
           updated_at: new Date().toISOString(),
         })
         .eq('id', existing.id)
@@ -200,13 +248,13 @@ export async function POST(request: NextRequest) {
           title,
           poster_path: poster_path || null,
           backdrop_path: backdrop_path || null,
-          season_number: content_type === 'tv' ? (season_number || null) : null,
-          episode_number: content_type === 'tv' ? (episode_number || null) : null,
+          season_number: incomingSeason,
+          episode_number: incomingEpisode,
           episode_title: content_type === 'tv' ? (episode_title || null) : null,
-          progress_seconds: progress_seconds || 0,
-          duration_seconds: duration_seconds || 0,
-          progress_percentage: is_completed ? 100 : progressPercent,
-          is_completed: is_completed || false,
+          progress_seconds: safeProgress,
+          duration_seconds: safeDuration,
+          progress_percentage: incomingCompleted ? 100 : progressPercent,
+          is_completed: incomingCompleted,
           updated_at: new Date().toISOString(),
         })
         .select()
