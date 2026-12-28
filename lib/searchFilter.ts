@@ -17,9 +17,19 @@ export const DIRECT_MATCH_SCORE = 0.72;
 // Minimum compact similarity before a fuzzy match is considered a typo of a
 // title (e.g. "the dark nigth" -> "The Dark Knight" is ~0.85).
 const FUZZY_MATCH_MIN_SIMILARITY = 0.8;
+// Short queries (4-5 compact characters) need a tighter edit distance, but one
+// edit is already a large share of the word ("dnue" -> "Dune" is 0.75).
+const MIN_TYPO_QUERY_LENGTH = 4;
+const SHORT_TYPO_MAX_QUERY_LENGTH = 5;
+const SHORT_TYPO_MIN_SIMILARITY = 0.75;
 // Minimum similarity before we show "Showing results for X". Stricter than
 // the match threshold so only confident corrections are shown.
 const CORRECTION_MIN_SIMILARITY = 0.82;
+// Typo matches occupy their own score band above loose subsequence matches,
+// but still stay below DIRECT_MATCH_SCORE so exact/prefix matches win.
+const TYPO_MATCH_MIN_SCORE = 0.6;
+const TYPO_MATCH_MAX_SCORE = DIRECT_MATCH_SCORE - 0.02;
+const SUBSEQUENCE_MATCH_MAX_SCORE = 0.52;
 
 // Extra requests are capped: at most this many fallback text queries, plus
 // the separately cached popular/top-rated pool.
@@ -137,6 +147,36 @@ export const fuzzyTitleSimilarity = (query: string, title: string): number => {
   return best;
 };
 
+/**
+ * Similarity when a title qualifies as a typo of the query, else 0. Longer
+ * queries need a close fuzzy match; short queries (4-5 compact characters)
+ * allow one edit, which is enough for "dnue" -> "Dune" and "jokr" ->
+ * "Joker" without matching unrelated titles. Queries shorter than 4 compact
+ * characters are not typo-matched at all.
+ */
+export const typoTitleSimilarity = (query: string, title: string): number => {
+  const qCompact = compactSearchText(query);
+  const qLength = Array.from(qCompact).length;
+  if (qLength < MIN_TYPO_QUERY_LENGTH) return 0;
+  const similarity = fuzzyTitleSimilarity(query, title);
+  const minSimilarity =
+    qLength <= SHORT_TYPO_MAX_QUERY_LENGTH
+      ? SHORT_TYPO_MIN_SIMILARITY
+      : FUZZY_MATCH_MIN_SIMILARITY;
+  return similarity >= minSimilarity ? similarity : 0;
+};
+
+// Map a qualifying typo similarity into the typo score band. All typo matches
+// rank above subsequence-only matches and below direct contains matches.
+const typoMatchScore = (similarity: number): number => {
+  const span = 1 - SHORT_TYPO_MIN_SIMILARITY;
+  const normalized = Math.min(
+    1,
+    Math.max(0, (similarity - SHORT_TYPO_MIN_SIMILARITY) / span)
+  );
+  return TYPO_MATCH_MIN_SCORE + normalized * (TYPO_MATCH_MAX_SCORE - TYPO_MATCH_MIN_SCORE);
+};
+
 // Relevance of a title against the raw query. Returns 0 for no match and 1.0
 // for an exact match; the tiers in between separate prefix/word/contains
 // matches (>= DIRECT_MATCH_SCORE) from typo and loose subsequence matches.
@@ -153,21 +193,23 @@ export const searchRelevanceScore = (query: string, title: string): number => {
   if (t.split(' ').some((word) => word.startsWith(q))) return 0.86;
   if (t.includes(q)) return 0.72;
 
-  // Typo tolerance: Damerau-Levenshtein on compact strings/windows. Fuzzy
-  // matches stay below DIRECT_MATCH_SCORE so exact/prefix matches still win,
-  // but clear the minimum relevance threshold.
-  const similarity = fuzzyTitleSimilarity(query, title);
-  if (similarity >= FUZZY_MATCH_MIN_SIMILARITY) {
-    return Math.min(DIRECT_MATCH_SCORE - 0.02, 0.55 + (similarity - 0.8) * 0.75);
+  // Typo tolerance: Damerau-Levenshtein on compact strings/windows. Typo
+  // matches always rank above loose subsequence matches.
+  const typoSimilarity = typoTitleSimilarity(query, title);
+  if (typoSimilarity > 0) {
+    return typoMatchScore(typoSimilarity);
   }
 
-  // Loose subsequence fallback (kept for partially-typed queries).
+  // Loose subsequence fallback (kept for partially-typed queries). Its band
+  // stays below every typo match so it cannot outrank a real correction.
   let qi = 0;
   for (let i = 0; i < t.length && qi < q.length; i++) {
     if (t[i] === q[qi]) qi++;
   }
   const seqRatio = qi / q.length;
-  if (seqRatio >= 0.8) return 0.6 + (seqRatio - 0.8) * 0.2;
+  if (seqRatio >= 0.8) {
+    return 0.46 + (seqRatio - 0.8) * ((SUBSEQUENCE_MATCH_MAX_SCORE - 0.46) / 0.2);
+  }
   return seqRatio >= 0.5 ? 0.4 + (seqRatio - 0.5) * 0.2 : 0;
 };
 
@@ -235,9 +277,16 @@ export function filterRankSearchResults<T extends object>(
 
   // Direct matches bypass the relevance threshold too, so naming a title is
   // always enough to see it even for a short query whose tighter threshold
-  // would otherwise drop a "contains" match.
+  // would otherwise drop a "contains" match. Qualified typo matches also pass
+  // for short queries (e.g. "dnue" -> "Dune") while loose subsequence matches
+  // must still clear the normal threshold.
   const minScore = minimumRelevanceScore(query);
-  items = items.filter((item) => item.__rel >= minScore || isDirectMatch(item));
+  items = items.filter((item) => {
+    if (item.__rel >= minScore || isDirectMatch(item)) return true;
+    const record = item as unknown as SearchRecord;
+    const title = String(record.title || record.name || '');
+    return typoTitleSimilarity(query, title) > 0;
+  });
   items.sort((a, b) => {
     const aRecord = a as unknown as SearchRecord;
     const bRecord = b as unknown as SearchRecord;
@@ -334,33 +383,50 @@ const dedupeCandidates = <T extends object>(items: T[]): T[] => {
 };
 
 /**
- * "Showing results for X" correction. Returns the top result's title only
- * when the query is not a direct match and is a close typo of that title, and
- * only when spaces/punctuation alone do not already explain the difference
- * (so "spiderman" -> "Spider-Man" needs no correction label).
+ * "Showing results for X" correction. Returns the title of the best typo match
+ * in the ranked results only when the query is not a direct match, and only
+ * when spaces/punctuation alone do not already explain the difference (so
+ * "spiderman" -> "Spider-Man" needs no correction label).
  */
 export const findSearchCorrection = <T extends object>(
   query: string,
   ranked: Array<T & { __rel?: number }>
 ): string | null => {
-  const top = ranked[0];
-  if (!top) return null;
-
-  const topRecord = top as unknown as SearchRecord;
-  const title = String(topRecord.title || topRecord.name || '').trim();
-  if (!title) return null;
-
-  const rel = top.__rel ?? searchRelevanceScore(query, title);
-  if (rel >= DIRECT_MATCH_SCORE) return null;
-
   const qCompact = compactSearchText(query);
-  const tCompact = compactSearchText(title);
-  if (qCompact.length < 3 || !tCompact || qCompact === tCompact) return null;
+  if (qCompact.length < MIN_TYPO_QUERY_LENGTH) return null;
 
-  const similarity = fuzzyTitleSimilarity(query, title);
-  if (similarity < CORRECTION_MIN_SIMILARITY) return null;
+  // A direct title match means the query is not a typo.
+  for (const top of ranked) {
+    const topRecord = top as unknown as SearchRecord;
+    const title = String(topRecord.title || topRecord.name || '').trim();
+    if (!title) continue;
+    const rel = top.__rel ?? searchRelevanceScore(query, title);
+    if (rel >= DIRECT_MATCH_SCORE) return null;
+  }
 
-  return title;
+  const minSimilarity =
+    Array.from(qCompact).length <= SHORT_TYPO_MAX_QUERY_LENGTH
+      ? SHORT_TYPO_MIN_SIMILARITY
+      : CORRECTION_MIN_SIMILARITY;
+
+  let best: { title: string; similarity: number } | null = null;
+  for (const item of ranked) {
+    const record = item as unknown as SearchRecord;
+    const title = String(record.title || record.name || '').trim();
+    if (!title) continue;
+
+    const tCompact = compactSearchText(title);
+    if (!tCompact || qCompact === tCompact) continue;
+
+    const similarity = typoTitleSimilarity(query, title);
+    if (similarity < minSimilarity) continue;
+
+    if (!best || similarity > best.similarity) {
+      best = { title, similarity };
+    }
+  }
+
+  return best?.title ?? null;
 };
 
 // Strips the internal relevance score before handing items to the UI.

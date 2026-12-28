@@ -272,6 +272,54 @@ describe('fallback queries and corrections', () => {
   })
 })
 
+describe('typo ranking and short typos', () => {
+  it('ranks a Damerau-Levenshtein typo above a subsequence-only match', () => {
+    const results = [
+      item({ id: 1, title: 'A Very Long Engagement Stories', popularity: 999 }),
+      item({ id: 2, title: 'The Avengers', popularity: 1 }),
+    ]
+
+    const ranked = filterRankSearchResults(results, 'avengres')
+
+    expect(ranked.map((r) => r.id)).toEqual([2, 1])
+  })
+
+  it('bases the correction on the best typo match, not a subsequence result', () => {
+    const results = [
+      item({ id: 1, title: 'A Very Long Engagement Stories', popularity: 999 }),
+      item({ id: 2, title: 'The Avengers', popularity: 1 }),
+    ]
+
+    const ranked = filterRankSearchResults(results, 'avengres')
+    expect(findSearchCorrection('avengres', ranked)).toBe('The Avengers')
+  })
+
+  it('finds short typos like dnue and jokr without unrelated titles', () => {
+    const results = [
+      item({ id: 1, title: 'Dune' }),
+      item({ id: 2, title: 'Dune: Part Two' }),
+      item({ id: 3, title: 'Joker' }),
+      item({ id: 4, title: 'A Very Long Engagement Stories' }),
+      item({ id: 5, title: 'The Dark Knight' }),
+      item({ id: 6, title: 'Blade Runner 2049' }),
+    ]
+
+    expect(filterRankSearchResults(results, 'dnue').map((r) => r.id)).toEqual([1, 2])
+    expect(filterRankSearchResults(results, 'jokr').map((r) => r.id)).toEqual([3])
+  })
+
+  it('does not flood short queries with unrelated titles', () => {
+    const results = [
+      item({ id: 1, title: 'The Dark Knight' }),
+      item({ id: 2, title: 'A Very Long Engagement Stories' }),
+      item({ id: 3, title: 'Blade Runner 2049' }),
+    ]
+
+    expect(filterRankSearchResults(results, 'dnue')).toEqual([])
+    expect(filterRankSearchResults(results, 'jokr')).toEqual([])
+  })
+})
+
 describe('autocomplete / full-search agreement', () => {
   const results = [
     item({ id: 1, title: 'Dune', release_date: '2021-10-22', popularity: 100 }),
