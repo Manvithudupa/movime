@@ -7,8 +7,8 @@ import Navbar from '@/components/Navbar';
 import SearchAutocomplete from '@/components/SearchAutocomplete';
 import Image from '@/components/ProxyImage';
 import Link from 'next/link';
-import { searchContent, fetchByGenre, fetchGenres, TMDB_IMAGE_BASE_URL, filterAdultContent, blockedMovieIds, fetchContentDetails } from '@/lib/utils';
-import { filterRankSearchResults, stripInternalScores, rankByRuntime, allowsShortContent } from '@/lib/searchFilter';
+import { fetchByGenre, fetchGenres, TMDB_IMAGE_BASE_URL, filterAdultContent, blockedMovieIds } from '@/lib/utils';
+import { searchWithFallback } from '@/lib/searchFilter';
 import type { ContentItem, Genre } from '@/lib/types';
 import { useWatchlistStore } from '@/lib/store';
 import { SkeletonSearch } from '@/components/SkeletonSearch';
@@ -51,6 +51,7 @@ function SearchPageContent() {
   const searchParams = useSearchParams();
   const [query, setQuery] = useState(() => searchParams.get('q') || '');
   const [results, setResults] = useState<ContentItem[]>([]);
+  const [correction, setCorrection] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const watchLaterCount = useWatchlistStore((s) => s.count);
   const [sortBy, setSortBy] = useState<'relevance' | 'popularity' | 'rating' | 'year' | 'title'>('relevance');
@@ -72,10 +73,9 @@ function SearchPageContent() {
 
   const [isFocused, setIsFocused] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
-  const runtimeCache = useRef<Record<string, number>>({});
-  const lastBasicResults = useRef<string>('');
-  // Holds the most recent query so async work can avoid clobbering newer results
-  const queryRef = useRef('');
+  // Incremented for every search; older responses check this so they cannot
+  // overwrite newer results or clear the loading state of a newer request.
+  const searchRequestId = useRef(0);
 
   // Query ↔ URL syncing. The typed query is written to ?q= (debounced) so a
   // reload, a shared link, or browser back/forward restores the same results;
@@ -88,52 +88,28 @@ function SearchPageContent() {
   const urlSyncTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const performSearch = useCallback(async (q: string) => {
-    queryRef.current = q;
-    if (!q.trim()) { setResults([]); return; }
+    const requestId = ++searchRequestId.current;
+    if (!q.trim()) {
+      setResults([]);
+      setCorrection(null);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
-      const data = await searchContent(q);
-      // Same pipeline as the autocomplete dropdown, so the two never disagree
-      // about which titles exist for a query. __rel is kept on `base` so the
-      // async runtime pass can demote stray clips below real title matches.
-      const base = filterRankSearchResults<any>(data.results, q).slice(0, 60);
-      setResults(stripInternalScores(base.slice(0, 40)) as ContentItem[]);
-
-      if (!allowsShortContent(q) && base.length && lastBasicResults.current !== q) {
-        lastBasicResults.current = q;
-        (async () => {
-          try {
-            // Fetch runtimes in parallel with a small concurrency cap to stay
-            // gentle on the TMDB API (was sequential — up to ~30s of blocking).
-            const toFetch = base.slice(0, 30).filter((item: any) => !(item.id.toString() in runtimeCache.current));
-            const CONCURRENCY = 6;
-            let index = 0;
-            const worker = async () => {
-              while (index < toFetch.length) {
-                const item = toFetch[index++];
-                try {
-                  const key = item.id.toString();
-                  const type = item.media_type === 'tv' ? 'tv' : 'movie';
-                  const details = await fetchContentDetails(key, type as any);
-                  const dur = details?.runtime || (Array.isArray(details?.episode_run_time) ? details?.episode_run_time[0] : undefined);
-                  if (dur) runtimeCache.current[key] = dur;
-                } catch {}
-              }
-            };
-            await Promise.allSettled(Array.from({ length: Math.min(CONCURRENCY, toFetch.length) }, () => worker()));
-            const filteredRuntime = rankByRuntime(
-              base,
-              (id) => runtimeCache.current[String(id)]
-            ).slice(0, 40);
-            // Only apply if the user hasn't typed a newer query in the meantime.
-            setResults(prev => queryRef.current === q ? stripInternalScores(filteredRuntime) as ContentItem[] : prev);
-          } catch {}
-        })();
-      }
+      // Same shared pipeline as autocomplete: typo fallback, cached pool,
+      // fuzzy ranking and optional "Showing results for X" correction.
+      const outcome = await searchWithFallback(q);
+      if (searchRequestId.current !== requestId) return;
+      setResults(outcome.results.slice(0, 40) as unknown as ContentItem[]);
+      setCorrection(outcome.correction);
     } catch (e) {
+      if (searchRequestId.current !== requestId) return;
       console.error('Search error', e);
+      setResults([]);
+      setCorrection(null);
     } finally {
-      setLoading(false);
+      if (searchRequestId.current === requestId) setLoading(false);
     }
   }, []);
 
@@ -263,6 +239,8 @@ function SearchPageContent() {
       urlSyncTimer.current = null;
     }
     setQuery('');
+    setResults([]);
+    setCorrection(null);
     router.push(`/search?genre=${id}&type=${type}`);
   };
 
@@ -457,6 +435,12 @@ function SearchPageContent() {
 
         {(loading || genreLoading) && (
           <SkeletonSearch />
+        )}
+
+        {!loading && query.length > 0 && correction && results.length > 0 && (
+          <p className="text-center text-sm text-gray-400 mb-5">
+            Showing results for <span className="text-white font-medium">{correction}</span>
+          </p>
         )}
 
         {!loading && !genreLoading && query.length > 0 && results.length === 0 && (

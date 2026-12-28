@@ -3,8 +3,8 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react'
 import { useRouter } from 'next/navigation'
 import { motion, AnimatePresence } from 'framer-motion'
-import { searchContent, TMDB_IMAGE_BASE_URL, getLocalStorage, setLocalStorage } from '@/lib/utils'
-import { filterRankSearchResults } from '@/lib/searchFilter'
+import { TMDB_IMAGE_BASE_URL, getLocalStorage, setLocalStorage } from '@/lib/utils'
+import { searchWithFallback } from '@/lib/searchFilter'
 import Image from '@/components/ProxyImage'
 
 const RECENT_SEARCHES_KEY = 'movime_recent_searches'
@@ -54,9 +54,14 @@ export default function SearchAutocomplete({
 }: SearchAutocompleteProps) {
   const router = useRouter()
   const [liveSuggestions, setLiveSuggestions] = useState<AutocompleteSuggestion[]>([])
+  const [correction, setCorrection] = useState<string | null>(null)
+  const [loadingSuggestions, setLoadingSuggestions] = useState(false)
   const [recentSearches, setRecentSearches] = useState<RecentSearch[]>([])
   const [showDropdown, setShowDropdown] = useState(false)
   const dropdownRef = useRef<HTMLDivElement>(null)
+  // Guards against an older autocomplete request overwriting newer suggestions
+  // or clearing the loading state of a newer request.
+  const requestIdRef = useRef(0)
 
   // Load recent searches from localStorage, normalizing legacy string entries
   // saved before recents stored a content id + media type.
@@ -74,34 +79,63 @@ export default function SearchAutocomplete({
     setRecentSearches(normalized)
   }, [])
 
-  // Fetch live TMDB suggestions as user types (debounced)
+  // Fetch live suggestions through the same shared search pipeline as the
+  // full results page (debounced), with stale-response protection.
   useEffect(() => {
-    if (!query.trim() || query.trim().length < 2) {
+    const requestId = ++requestIdRef.current
+    const trimmed = query.trim()
+    if (!trimmed || trimmed.length < 2) {
       setLiveSuggestions([])
+      setCorrection(null)
+      setLoadingSuggestions(false)
       return
     }
 
+    let cancelled = false
+    setLiveSuggestions([])
+    setCorrection(null)
+    setLoadingSuggestions(true)
+
     const timer = setTimeout(async () => {
       try {
-        const data = await searchContent(query)
-        // Run the exact same filter/rank pipeline as the full search, so every
-        // suggestion here is guaranteed to appear on the results page too.
-        const results = filterRankSearchResults<any>(data.results, query).slice(0, 6)
-        const suggestions: AutocompleteSuggestion[] = results.map((item) => ({
-          type: 'live' as const,
-          label: item.title || item.name || '',
-          id: item.id,
-          mediaType: item.media_type || (item.title ? 'movie' : 'tv'),
-          posterPath: item.poster_path,
-          year: (item.release_date || item.first_air_date || '').slice(0, 4),
-        }))
+        const outcome = await searchWithFallback(trimmed)
+        if (cancelled || requestIdRef.current !== requestId) return
+        const suggestions: AutocompleteSuggestion[] = outcome.results.slice(0, 6).map((item) => {
+          const record = item as Record<string, unknown>
+          const title = typeof record.title === 'string' ? record.title : ''
+          const name = typeof record.name === 'string' ? record.name : ''
+          const numericId = Number(record.id)
+          const date = typeof record.release_date === 'string'
+            ? record.release_date
+            : typeof record.first_air_date === 'string'
+              ? record.first_air_date
+              : ''
+          return {
+            type: 'live' as const,
+            label: title || name || '',
+            id: Number.isFinite(numericId) ? numericId : undefined,
+            mediaType: record.media_type === 'movie' || record.media_type === 'tv'
+              ? record.media_type
+              : (title ? 'movie' : 'tv'),
+            posterPath: typeof record.poster_path === 'string' ? record.poster_path : undefined,
+            year: date.slice(0, 4),
+          }
+        })
         setLiveSuggestions(suggestions)
+        setCorrection(outcome.correction)
       } catch {
+        if (cancelled || requestIdRef.current !== requestId) return
         setLiveSuggestions([])
+        setCorrection(null)
+      } finally {
+        if (!cancelled && requestIdRef.current === requestId) setLoadingSuggestions(false)
       }
     }, 250)
 
-    return () => clearTimeout(timer)
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
   }, [query])
 
   // Show/hide dropdown — always show when focused with content or recent searches
@@ -306,6 +340,11 @@ export default function SearchAutocomplete({
                 <div className="flex items-center px-3 py-2">
                   <span className="text-[10px] uppercase tracking-widest text-white/40 font-semibold">Suggestions</span>
                 </div>
+                {correction && (
+                  <p className="px-4 pb-2 text-xs text-white/50">
+                    Showing results for <span className="text-white/80">{correction}</span>
+                  </p>
+                )}
                 {liveSuggestions.map((suggestion) => (
                   <button
                     key={`live-${suggestion.id}`}
@@ -350,9 +389,14 @@ export default function SearchAutocomplete({
             )}
 
             {/* Searching indicator */}
-            {query.trim().length >= 2 && liveSuggestions.length === 0 && (
+            {query.trim().length >= 2 && loadingSuggestions && liveSuggestions.length === 0 && (
               <div className="px-6 py-8 text-center">
                 <p className="text-white/40 text-sm">Searching for &quot;{query}&quot;...</p>
+              </div>
+            )}
+            {query.trim().length >= 2 && !loadingSuggestions && liveSuggestions.length === 0 && (
+              <div className="px-6 py-8 text-center">
+                <p className="text-white/40 text-sm">No suggestions for &quot;{query.trim()}&quot;</p>
               </div>
             )}
 

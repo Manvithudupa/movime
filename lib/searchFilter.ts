@@ -1,144 +1,435 @@
-import { blockedMovieIds, filterAdultContent } from './utils'
+import {
+  blockedMovieIds,
+  fetchSearchPool,
+  filterAdultContent,
+  searchContent,
+} from './utils';
 
-// Shared relevance scoring + catalogue filtering for search results.
-//
-// The search page's full results and the autocomplete dropdown both run through
-// this pipeline, so a title offered by the autocomplete is never missing from
-// the full search (and vice versa). Keep all synchronous search filtering here
-// rather than duplicating it in either consumer.
+// Shared search pipeline for the search page and autocomplete dropdown:
+// Unicode-aware scoring, typo tolerance (Damerau-Levenshtein), capped
+// fallback queries plus a cached popular/top-rated pool, and filtering.
+// Both surfaces use `searchWithFallback`, so they always agree.
 
 // A title scoring at or above this is a direct answer to the query ("title
 // contains the query"), so the quality filters below must not hide it.
-export const DIRECT_MATCH_SCORE = 0.72
+export const DIRECT_MATCH_SCORE = 0.72;
 
-// Catalogue entries older than this are hidden unless the user named the title
-// directly or asked for an older year explicitly.
-const MIN_YEAR = 2004
+// Minimum compact similarity before a fuzzy match is considered a typo of a
+// title (e.g. "the dark nigth" -> "The Dark Knight" is ~0.85).
+const FUZZY_MATCH_MIN_SIMILARITY = 0.8;
+// Minimum similarity before we show "Showing results for X". Stricter than
+// the match threshold so only confident corrections are shown.
+const CORRECTION_MIN_SIMILARITY = 0.82;
 
-type ScoredSearchResult<T> = T & { __rel: number }
+// Extra requests are capped: at most this many fallback text queries, plus
+// the separately cached popular/top-rated pool.
+export const MAX_FALLBACK_QUERIES = 4;
+const MIN_FALLBACK_QUERY_LENGTH = 3;
+const MAX_SEARCH_RESULTS = 60;
 
-export const normalizeSearchText = (value: string): string =>
-  value.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim()
+const SEARCH_STOP_WORDS = new Set([
+  'the', 'a', 'an', 'of', 'and', 'in', 'on', 'for', 'to', 'with', 'from',
+  'part', 'de', 'la', 'le', 'el', 'der', 'die', 'das',
+]);
 
-// Relevance of a title against the raw query. Returns 0 for no match and 1.0 for
-// an exact match; the tiers in between separate prefix/word/contains matches
-// (>= DIRECT_MATCH_SCORE) from loose subsequence matches.
-export const searchRelevanceScore = (query: string, title: string): number => {
-  const q = normalizeSearchText(query)
-  const t = normalizeSearchText(title)
-  if (!t || !q) return 0
-  if (t === q) return 1.0
-  if (t.startsWith(q)) return 0.92
-  if (t.split(' ').some((word) => word.startsWith(q))) return 0.86
-  if (t.includes(q)) return 0.72
-  let qi = 0
-  for (let i = 0; i < t.length && qi < q.length; i++) {
-    if (t[i] === q[qi]) qi++
-  }
-  const seqRatio = qi / q.length
-  if (seqRatio >= 0.8) return 0.6 + (seqRatio - 0.8) * 0.2
-  return seqRatio >= 0.5 ? 0.4 + (seqRatio - 0.5) * 0.2 : 0
+type SearchRecord = Record<string, unknown>;
+
+export type ScoredSearchResult<T> = T & { __rel: number };
+
+export interface SearchWithFallbackResult<T = SearchRecord> {
+  results: T[];
+  correction: string | null;
+  usedFallback: boolean;
 }
+
+/**
+ * Unicode-aware normalisation. Keeps letters/marks/numbers from every script
+ * (Japanese, Hindi, Cyrillic, ...) and turns punctuation into spaces.
+ */
+export const normalizeSearchText = (value: string): string =>
+  String(value ?? '')
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{M}\p{N}\s]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+// Compact form: case/punctuation/spaces ignored, used for fuzzy comparison.
+export const compactSearchText = (value: string): string =>
+  normalizeSearchText(value).replace(/\s+/g, '');
+
+/**
+ * Optimal string alignment Damerau-Levenshtein distance. Counts insert,
+ * delete, substitute and adjacent transposition as one edit each. Uses code
+ * points so non-Latin characters count as single characters.
+ */
+export const damerauLevenshtein = (a: string, b: string): number => {
+  const left = Array.from(a);
+  const right = Array.from(b);
+  const m = left.length;
+  const n = right.length;
+
+  if (m === 0) return n;
+  if (n === 0) return m;
+
+  const d: number[][] = Array.from({ length: m + 1 }, () =>
+    new Array<number>(n + 1).fill(0)
+  );
+  for (let i = 0; i <= m; i++) d[i][0] = i;
+  for (let j = 0; j <= n; j++) d[0][j] = j;
+
+  for (let i = 1; i <= m; i++) {
+    for (let j = 1; j <= n; j++) {
+      const cost = left[i - 1] === right[j - 1] ? 0 : 1;
+      d[i][j] = Math.min(
+        d[i - 1][j] + 1,
+        d[i][j - 1] + 1,
+        d[i - 1][j - 1] + cost
+      );
+      if (
+        i > 1 &&
+        j > 1 &&
+        left[i - 1] === right[j - 2] &&
+        left[i - 2] === right[j - 1]
+      ) {
+        d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+      }
+    }
+  }
+
+  return d[m][n];
+};
+
+const compactSimilarity = (a: string, b: string): number => {
+  if (!a || !b) return 0;
+  if (a === b) return 1;
+  const maxLen = Math.max(Array.from(a).length, Array.from(b).length);
+  if (!maxLen) return 0;
+  const distance = damerauLevenshtein(a, b);
+  return Math.max(0, 1 - distance / maxLen);
+};
+
+/**
+ * Best typo similarity between a query and a title. Compares compact forms
+ * (spaces and punctuation ignored) and contiguous word windows of the title,
+ * so "demon slyer" matches "Demon Slayer: Kimetsu no Yaiba" and "spiderman"
+ * matches "Spider-Man".
+ */
+export const fuzzyTitleSimilarity = (query: string, title: string): number => {
+  const q = normalizeSearchText(query);
+  const t = normalizeSearchText(title);
+  if (!q || !t) return 0;
+
+  const qCompact = q.replace(/\s+/g, '');
+  const tCompact = t.replace(/\s+/g, '');
+  let best = compactSimilarity(qCompact, tCompact);
+
+  const qWords = q.split(' ');
+  const tWords = t.split(' ');
+  const minWindow = Math.max(1, qWords.length - 1);
+  const maxWindow = Math.min(tWords.length, qWords.length + 1);
+  for (let size = minWindow; size <= maxWindow; size++) {
+    for (let start = 0; start + size <= tWords.length; start++) {
+      const windowCompact = tWords.slice(start, start + size).join('');
+      best = Math.max(best, compactSimilarity(qCompact, windowCompact));
+    }
+  }
+  return best;
+};
+
+// Relevance of a title against the raw query. Returns 0 for no match and 1.0
+// for an exact match; the tiers in between separate prefix/word/contains
+// matches (>= DIRECT_MATCH_SCORE) from typo and loose subsequence matches.
+export const searchRelevanceScore = (query: string, title: string): number => {
+  const q = normalizeSearchText(query);
+  const t = normalizeSearchText(title);
+  if (!t || !q) return 0;
+  if (t === q) return 1.0;
+
+  const qCompact = q.replace(/\s+/g, '');
+  const tCompact = t.replace(/\s+/g, '');
+  if (qCompact === tCompact) return 1.0;
+  if (t.startsWith(q) || tCompact.startsWith(qCompact)) return 0.92;
+  if (t.split(' ').some((word) => word.startsWith(q))) return 0.86;
+  if (t.includes(q)) return 0.72;
+
+  // Typo tolerance: Damerau-Levenshtein on compact strings/windows. Fuzzy
+  // matches stay below DIRECT_MATCH_SCORE so exact/prefix matches still win,
+  // but clear the minimum relevance threshold.
+  const similarity = fuzzyTitleSimilarity(query, title);
+  if (similarity >= FUZZY_MATCH_MIN_SIMILARITY) {
+    return Math.min(DIRECT_MATCH_SCORE - 0.02, 0.55 + (similarity - 0.8) * 0.75);
+  }
+
+  // Loose subsequence fallback (kept for partially-typed queries).
+  let qi = 0;
+  for (let i = 0; i < t.length && qi < q.length; i++) {
+    if (t[i] === q[qi]) qi++;
+  }
+  const seqRatio = qi / q.length;
+  if (seqRatio >= 0.8) return 0.6 + (seqRatio - 0.8) * 0.2;
+  return seqRatio >= 0.5 ? 0.4 + (seqRatio - 0.5) * 0.2 : 0;
+};
 
 // Short queries need a tight match; longer ones tolerate looser ones.
 export const minimumRelevanceScore = (query: string): number => {
-  const length = normalizeSearchText(query).length
-  return length <= 4 ? 0.86 : length <= 6 ? 0.6 : 0.5
-}
+  const length = normalizeSearchText(query).length;
+  return length <= 4 ? 0.86 : length <= 6 ? 0.6 : 0.5;
+};
 
-// Filter + rank raw TMDB multi-search results. Pure and synchronous, so every
-// caller sees the same candidate set for a given query.
-export function filterRankSearchResults<T extends Record<string, any>>(
+// Filter + rank candidate results (primary search, fallback queries and the
+// cached pool) against the original query. Pure and synchronous.
+export function filterRankSearchResults<T extends object>(
   results: T[] | undefined,
   query: string
 ): ScoredSearchResult<T>[] {
-  const qLower = query.toLowerCase()
+  const qLower = query.toLowerCase();
   // Only an explicit whole-word adult term lifts the metadata filter. A
   // substring check also matched innocent queries ("adulting", "unisex",
   // "adult swim") and silently switched filtering off for them.
-  const allowAdult = /\b(adult|sex|erotic|xxx|porn|explicit|nude)\b/i.test(qLower)
+  const allowAdult = /\b(adult|sex|erotic|xxx|porn|explicit|nude)\b/i.test(qLower);
 
   // Multi-search can return people/companies — only keep watchable titles so
   // links point at valid /details and /watch pages.
-  const watchable = (results || []).filter(
-    (item: any) =>
+  const watchable = (results || []).filter((value) => {
+    if (!value) return false;
+    const item = value as unknown as SearchRecord;
+    return (
+      item.id != null &&
       !blockedMovieIds.includes(String(item.id)) &&
       (item.media_type === 'movie' || item.media_type === 'tv')
-  )
+    );
+  });
 
   let items = (filterAdultContent(watchable, allowAdult) as T[]).map(
-    (item): ScoredSearchResult<T> => ({
-      ...item,
-      __rel: searchRelevanceScore(qLower, item.title || item.name || ''),
-    })
-  )
+    (value): ScoredSearchResult<T> => {
+      const item = value as unknown as SearchRecord;
+      const title = String(item.title || item.name || '');
+      return {
+        ...value,
+        __rel: searchRelevanceScore(qLower, title),
+      };
+    }
+  );
 
-  const isDirectMatch = (item: ScoredSearchResult<T>) => item.__rel >= DIRECT_MATCH_SCORE
+  const isDirectMatch = (item: ScoredSearchResult<T>) =>
+    item.__rel >= DIRECT_MATCH_SCORE;
 
-  const explicitOlderYearMatch = query.match(/\b(19\d{2}|200[0-3])\b/)
-  if (!explicitOlderYearMatch) {
-    items = items.filter((item: any) => {
-      // Keep direct title matches regardless of age — the user typed this name.
-      if (isDirectMatch(item)) return true
-      const date = item.release_date || item.first_air_date
-      if (!date) return true
-      const year = parseInt(date.slice(0, 4))
-      if (!year) return true
-      return year >= MIN_YEAR
-    })
-  }
+  // No year cutoff: old titles the user asks for (e.g. Spider-Man (2002) for
+  // "spiderman") must stay visible. Relevance handles the ordering instead.
 
-  const wantsReality = /\breality\b/i.test(qLower)
+  const wantsReality = /\breality\b/i.test(qLower);
   if (!wantsReality) {
-    items = items.filter((item: any) => {
+    items = items.filter((value) => {
       // A title the user named directly is never hidden by a catalogue-quality
-      // filter — the same rule the year cutoff follows below.
-      if (isDirectMatch(item)) return true
-      if (item.genre_ids?.includes(10764)) return false
-      const title = (item.title || item.name || '').toLowerCase()
-      if (title.includes('reality')) return false
-      return true
-    })
+      // filter.
+      if (isDirectMatch(value)) return true;
+      const item = value as unknown as SearchRecord;
+      const genreIds = Array.isArray(item.genre_ids) ? item.genre_ids : [];
+      if (genreIds.includes(10764)) return false;
+      const title = String(item.title || item.name || '').toLowerCase();
+      if (title.includes('reality')) return false;
+      return true;
+    });
   }
 
   // Direct matches bypass the relevance threshold too, so naming a title is
   // always enough to see it even for a short query whose tighter threshold
   // would otherwise drop a "contains" match.
-  const minScore = minimumRelevanceScore(query)
-  items = items.filter((item) => item.__rel >= minScore || isDirectMatch(item))
-  items.sort(
-    (a, b) => b.__rel - a.__rel || ((b.popularity || 0) - (a.popularity || 0))
-  )
-  return items
+  const minScore = minimumRelevanceScore(query);
+  items = items.filter((item) => item.__rel >= minScore || isDirectMatch(item));
+  items.sort((a, b) => {
+    const aRecord = a as unknown as SearchRecord;
+    const bRecord = b as unknown as SearchRecord;
+    return (
+      b.__rel - a.__rel ||
+      (Number(bRecord.popularity) || 0) - (Number(aRecord.popularity) || 0)
+    );
+  });
+  return items;
 }
 
-// Runtimes are fetched asynchronously, so the full search applies one extra
-// ordering pass that the autocomplete cannot afford. It must not *remove*
-// entries: doing so is exactly what made a suggestion disappear from the full
-// results. Instead short clips/trailers are demoted to the end, keeping the
-// candidate set identical in both places (TMDB returns a single page, so the
-// move never pushes a title past the display limit).
-const MIN_DURATION_MIN = 40
+/** True when at least one result is a direct (non-typo) title match. */
+export const hasStrongMatch = (ranked: Array<{ __rel?: number }>): boolean =>
+  ranked.some((item) => (item.__rel ?? 0) >= DIRECT_MATCH_SCORE);
 
-export const allowsShortContent = (query: string): boolean =>
-  /\b(short|clip|mini|reel)\b/i.test(query)
+/**
+ * Build up to MAX_FALLBACK_QUERIES alternative queries for a misspelling:
+ * individual words, the query with one word removed, and shortened prefixes.
+ * Queries shorter than 3 compact characters get no fallback.
+ */
+export const buildFallbackQueries = (query: string): string[] => {
+  const normalized = normalizeSearchText(query);
+  const compact = normalized.replace(/\s+/g, '');
+  if (compact.length < MIN_FALLBACK_QUERY_LENGTH) return [];
 
-// Short items sink below everything else, but nothing the user asked for by
-// name is demoted. Array.prototype.sort is stable, so relevance order is kept
-// within each group.
-export function rankByRuntime(
-  items: ScoredSearchResult<any>[],
-  runtimeOf: (id: number) => number | undefined
-): ScoredSearchResult<any>[] {
-  const isShort = (item: ScoredSearchResult<any>): boolean => {
-    if (item.__rel >= DIRECT_MATCH_SCORE) return false
-    const duration = runtimeOf(item.id)
-    return !!duration && duration < MIN_DURATION_MIN
+  const words = normalized.split(' ').filter(Boolean);
+  const candidates: string[] = [];
+  const seen = new Set<string>([compact]);
+
+  const add = (value: string) => {
+    if (candidates.length >= MAX_FALLBACK_QUERIES) return;
+    const next = normalizeSearchText(value);
+    const nextCompact = next.replace(/\s+/g, '');
+    if (nextCompact.length < MIN_FALLBACK_QUERY_LENGTH || seen.has(nextCompact)) return;
+    seen.add(nextCompact);
+    candidates.push(next);
+  };
+
+  if (words.length > 1) {
+    // One word removed — drop stop words first so "the dark nigth" yields
+    // "dark nigth" before less useful variants.
+    const removalOrder = words
+      .map((_, index) => index)
+      .sort(
+        (a, b) =>
+          Number(SEARCH_STOP_WORDS.has(words[b])) -
+          Number(SEARCH_STOP_WORDS.has(words[a]))
+      );
+    for (const index of removalOrder) {
+      const remaining = words.filter((_, i) => i !== index).join(' ');
+      add(remaining);
+      if (candidates.length >= MAX_FALLBACK_QUERIES) break;
+    }
+
+    // Shortened prefix of the whole query (drops the tail of the typo).
+    if (normalized.length > 4) {
+      add(normalized.slice(0, Math.max(3, normalized.length - 2)).trim());
+    }
+
+    // Individual meaningful words, longest first.
+    const meaningfulWords = words
+      .filter((word) => !SEARCH_STOP_WORDS.has(word) && word.length >= 3)
+      .sort((a, b) => b.length - a.length);
+    for (const word of meaningfulWords) {
+      add(word);
+      if (candidates.length >= MAX_FALLBACK_QUERIES) break;
+    }
+  } else {
+    // Single word: shortened prefixes (e.g. "intersteller" -> "interstell",
+    // "interst").
+    if (normalized.length >= 6) {
+      add(normalized.slice(0, -2));
+    }
+    if (normalized.length >= 8) {
+      add(normalized.slice(0, -4));
+    }
   }
-  return [...items].sort((a, b) => Number(isShort(a)) - Number(isShort(b)))
-}
+
+  return candidates.slice(0, MAX_FALLBACK_QUERIES);
+};
+
+const dedupeCandidates = <T extends object>(items: T[]): T[] => {
+  const seen = new Set<string>();
+  const unique: T[] = [];
+  for (const item of items) {
+    const record = item as unknown as SearchRecord;
+    if (!record || record.id == null) continue;
+    const key = `${record.media_type || 'unknown'}:${record.id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(item);
+  }
+  return unique;
+};
+
+/**
+ * "Showing results for X" correction. Returns the top result's title only
+ * when the query is not a direct match and is a close typo of that title, and
+ * only when spaces/punctuation alone do not already explain the difference
+ * (so "spiderman" -> "Spider-Man" needs no correction label).
+ */
+export const findSearchCorrection = <T extends object>(
+  query: string,
+  ranked: Array<T & { __rel?: number }>
+): string | null => {
+  const top = ranked[0];
+  if (!top) return null;
+
+  const topRecord = top as unknown as SearchRecord;
+  const title = String(topRecord.title || topRecord.name || '').trim();
+  if (!title) return null;
+
+  const rel = top.__rel ?? searchRelevanceScore(query, title);
+  if (rel >= DIRECT_MATCH_SCORE) return null;
+
+  const qCompact = compactSearchText(query);
+  const tCompact = compactSearchText(title);
+  if (qCompact.length < 3 || !tCompact || qCompact === tCompact) return null;
+
+  const similarity = fuzzyTitleSimilarity(query, title);
+  if (similarity < CORRECTION_MIN_SIMILARITY) return null;
+
+  return title;
+};
 
 // Strips the internal relevance score before handing items to the UI.
-export const stripInternalScores = <T extends Record<string, any>>(
+export const stripInternalScores = <T extends object>(
   items: (T & { __rel?: number })[]
-): T[] => items.map(({ __rel, ...rest }) => rest as T)
+): T[] => items.map(({ __rel, ...rest }) => rest as T);
+
+const fetchSearchResults = async (query: string): Promise<SearchRecord[]> => {
+  try {
+    const data = await searchContent(query);
+    return Array.isArray(data?.results) ? (data.results as SearchRecord[]) : [];
+  } catch {
+    return [];
+  }
+};
+
+/**
+ * Shared search used by both the full search page and autocomplete.
+ *
+ * 1. Runs the raw query against TMDB multi-search.
+ * 2. If there is no strong (direct) title match, fetches capped fallback
+ *    queries plus the cached popular/top-rated pool.
+ * 3. Filters and ranks all candidates against the original query with
+ *    fuzzy matching, and reports any typo correction.
+ */
+export async function searchWithFallback<T extends object = SearchRecord>(
+  query: string
+): Promise<SearchWithFallbackResult<T>> {
+  const trimmed = query.trim();
+  if (!trimmed) {
+    return { results: [], correction: null, usedFallback: false };
+  }
+
+  const primaryCandidates = await fetchSearchResults(trimmed);
+  const primaryRanked = filterRankSearchResults<T>(
+    primaryCandidates as unknown as T[],
+    trimmed
+  );
+
+  const compactLength = compactSearchText(trimmed).length;
+  const fallbackQueries =
+    hasStrongMatch(primaryRanked) || compactLength < MIN_FALLBACK_QUERY_LENGTH
+      ? []
+      : buildFallbackQueries(trimmed);
+
+  if (hasStrongMatch(primaryRanked) || compactLength < MIN_FALLBACK_QUERY_LENGTH) {
+    return {
+      results: stripInternalScores(primaryRanked).slice(0, MAX_SEARCH_RESULTS),
+      correction: null,
+      usedFallback: false,
+    };
+  }
+
+  const [fallbackResults, pool] = await Promise.all([
+    Promise.all(fallbackQueries.map((fallbackQuery) => fetchSearchResults(fallbackQuery))),
+    fetchSearchPool().catch((): SearchRecord[] => []),
+  ]);
+
+  const mergedCandidates = dedupeCandidates<SearchRecord>([
+    ...primaryCandidates,
+    ...fallbackResults.flat(),
+    ...pool,
+  ]);
+  const ranked = filterRankSearchResults<SearchRecord>(mergedCandidates, trimmed);
+  const finalRanked = ranked.length > 0 ? ranked : primaryRanked;
+
+  return {
+    results: stripInternalScores(finalRanked).slice(0, MAX_SEARCH_RESULTS) as unknown as T[],
+    correction: findSearchCorrection(trimmed, finalRanked),
+    usedFallback: fallbackQueries.length > 0 || pool.length > 0,
+  };
+}

@@ -4,13 +4,19 @@ import {
   searchRelevanceScore,
   normalizeSearchText,
   minimumRelevanceScore,
-  rankByRuntime,
   stripInternalScores,
   DIRECT_MATCH_SCORE,
+  damerauLevenshtein,
+  fuzzyTitleSimilarity,
+  compactSearchText,
+  buildFallbackQueries,
+  findSearchCorrection,
+  hasStrongMatch,
+  MAX_FALLBACK_QUERIES,
 } from '../searchFilter'
 
 // Minimal TMDB multi-search result shape.
-const item = (over: Record<string, any>) => ({
+const item = (over: Record<string, unknown>) => ({
   id: 1,
   media_type: 'movie',
   title: '',
@@ -43,6 +49,60 @@ describe('searchRelevanceScore', () => {
   })
 })
 
+describe('typo tolerance', () => {
+  it('counts a transposition as one edit', () => {
+    expect(damerauLevenshtein('inceptoin', 'inception')).toBe(1)
+    expect(damerauLevenshtein('avengres', 'avengers')).toBe(1)
+    expect(damerauLevenshtein('鬼滅の刃', '鬼滅の刃')).toBe(0)
+  })
+
+  it('compares compact text and word windows', () => {
+    expect(fuzzyTitleSimilarity('spiderman', 'Spider-Man')).toBe(1)
+    expect(fuzzyTitleSimilarity('the dark nigth', 'The Dark Knight')).toBeGreaterThanOrEqual(0.8)
+    expect(fuzzyTitleSimilarity('demon slyer', 'Demon Slayer: Kimetsu no Yaiba')).toBeGreaterThanOrEqual(0.8)
+    expect(compactSearchText('Spider-Man: No Way Home')).toBe('spidermannowayhome')
+  })
+
+  it('finds every required misspelling', () => {
+    const cases: Array<[string, string]> = [
+      ['intersteller', 'Interstellar'],
+      ['inceptoin', 'Inception'],
+      ['avengres', 'The Avengers'],
+      ['spiderman', 'Spider-Man'],
+      ['the dark nigth', 'The Dark Knight'],
+      ['demon slyer', 'Demon Slayer: Kimetsu no Yaiba'],
+    ]
+
+    for (const [query, title] of cases) {
+      const score = searchRelevanceScore(query, title)
+      expect(score, `${query} -> ${title}`).toBeGreaterThanOrEqual(minimumRelevanceScore(query))
+      const ranked = filterRankSearchResults([item({ id: 1, title })], query)
+      expect(ranked, `${query} -> ${title}`).toHaveLength(1)
+    }
+  })
+})
+
+describe('Unicode-aware search', () => {
+  it('keeps Japanese and Hindi characters instead of stripping them', () => {
+    expect(normalizeSearchText('鬼滅の刃：無限列車編')).toBe('鬼滅の刃 無限列車編')
+    expect(normalizeSearchText('नमस्ते दुनिया!')).toBe('नमस्ते दुनिया')
+  })
+
+  it('finds Japanese and Hindi titles', () => {
+    const japanese = filterRankSearchResults(
+      [item({ id: 1, media_type: 'tv', title: undefined, name: '鬼滅の刃' })],
+      '鬼滅の刃'
+    )
+    expect(ids(japanese)).toEqual([1])
+
+    const hindi = filterRankSearchResults(
+      [item({ id: 2, media_type: 'movie', title: 'नमस्ते दुनिया' })],
+      'नमस्ते'
+    )
+    expect(ids(hindi)).toEqual([2])
+  })
+})
+
 describe('filterRankSearchResults', () => {
   it('keeps a directly named older title (Hilda Hurricane regression)', () => {
     const results = [
@@ -63,17 +123,31 @@ describe('filterRankSearchResults', () => {
     expect(ranked[0].__rel).toBe(1.0)
   })
 
-  it('still hides loose matches to an old title the user did not name', () => {
+  it('does not apply a year cutoff (Spider-Man 2002 stays visible)', () => {
+    const results = [
+      item({
+        id: 557,
+        title: 'Spider-Man',
+        release_date: '2002-05-01',
+        popularity: 80,
+      }),
+    ]
+
+    const ranked = filterRankSearchResults(results, 'spiderman')
+
+    expect(ids(ranked)).toEqual([557])
+    expect(ranked[0].__rel).toBe(1.0)
+  })
+
+  it('keeps older loose matches instead of hiding them by release year', () => {
     const old = item({ id: 1, title: 'Internal Stellar', release_date: '1998-01-01' })
     const modern = item({ id: 2, title: 'Internal Stellar', release_date: '2014-01-01' })
 
-    // The title only matches the query as a loose subsequence, so the year
-    // filter still applies and the 1998 entry is dropped.
-    expect(filterRankSearchResults([old], 'interstellar')).toHaveLength(0)
+    expect(filterRankSearchResults([old], 'interstellar')).toHaveLength(1)
     expect(ids(filterRankSearchResults([modern], 'interstellar'))).toEqual([2])
   })
 
-  it('keeps a directly named title even when a year filter would drop it', () => {
+  it('keeps a directly named title even when its release date is old', () => {
     const results = [
       item({ id: 1, title: 'Old Classic', release_date: '1994-01-01' }),
     ]
@@ -110,9 +184,8 @@ describe('filterRankSearchResults', () => {
       item({ id: 2, title: 'Interstellar' }),
     ]
 
-    // id 1 clears the relevance threshold but is not a direct match, so the
-    // reality filter still applies.
-    expect(ids(filterRankSearchResults(results, 'interstellar'))).toEqual([2])
+    // Both are typo matches (not direct matches), so the reality filter applies.
+    expect(ids(filterRankSearchResults(results, 'intersteller'))).toEqual([2])
   })
 
   it('keeps reality shows when the query explicitly asks for reality', () => {
@@ -133,8 +206,6 @@ describe('filterRankSearchResults', () => {
   })
 
   it('keeps a direct match even when a short query threshold would drop it', () => {
-    // A 3-letter query demands 0.86, but "Mahim" matching as a "contains" tier
-    // is only 0.72 — still a direct answer to what the user typed.
     const results = [item({ id: 1, title: 'Mahim', release_date: '2024-05-10' })]
     expect(ids(filterRankSearchResults(results, 'him'))).toEqual([1])
   })
@@ -157,6 +228,50 @@ describe('filterRankSearchResults', () => {
   })
 })
 
+describe('fallback queries and corrections', () => {
+  it('caps fallback queries and skips very short queries', () => {
+    const fallbacks = buildFallbackQueries('the dark nigth extra words here')
+    expect(fallbacks.length).toBeGreaterThan(0)
+    expect(fallbacks.length).toBeLessThanOrEqual(MAX_FALLBACK_QUERIES)
+    expect(new Set(fallbacks).size).toBe(fallbacks.length)
+    expect(buildFallbackQueries('ab')).toEqual([])
+    expect(buildFallbackQueries('')).toEqual([])
+
+    const single = buildFallbackQueries('intersteller')
+    expect(single).toContain('interstell')
+    expect(single.length).toBeLessThanOrEqual(MAX_FALLBACK_QUERIES)
+  })
+
+  it('detects strong matches and strips internal scores', () => {
+    expect(hasStrongMatch([{ __rel: DIRECT_MATCH_SCORE }])).toBe(true)
+    expect(hasStrongMatch([{ __rel: DIRECT_MATCH_SCORE - 0.01 }])).toBe(false)
+
+    const stripped = stripInternalScores([{ id: 1, title: 'Dune', __rel: 0.92 }])
+    expect(stripped).toEqual([{ id: 1, title: 'Dune' }])
+    expect('__rel' in stripped[0]).toBe(false)
+  })
+
+  it('shows a correction for close misspellings only', () => {
+    const cases: Array<[string, string]> = [
+      ['intersteller', 'Interstellar'],
+      ['inceptoin', 'Inception'],
+      ['avengres', 'The Avengers'],
+      ['the dark nigth', 'The Dark Knight'],
+      ['demon slyer', 'Demon Slayer: Kimetsu no Yaiba'],
+    ]
+
+    for (const [query, title] of cases) {
+      const ranked = filterRankSearchResults([item({ id: 1, title })], query)
+      expect(findSearchCorrection(query, ranked), query).toBe(title)
+    }
+
+    // "spiderman" is already a direct match for "Spider-Man" once punctuation
+    // and spaces are ignored, so no correction label is needed.
+    const spider = filterRankSearchResults([item({ id: 557, title: 'Spider-Man' })], 'spiderman')
+    expect(findSearchCorrection('spiderman', spider)).toBeNull()
+  })
+})
+
 describe('autocomplete / full-search agreement', () => {
   const results = [
     item({ id: 1, title: 'Dune', release_date: '2021-10-22', popularity: 100 }),
@@ -170,52 +285,13 @@ describe('autocomplete / full-search agreement', () => {
 
   it('offers nothing in the dropdown that the results page hides', () => {
     const ranked = filterRankSearchResults(results, 'dune')
-    // What each surface shows: dropdown = top 6, page = top 40.
+    // What each surface shows: dropdown = top 6, page = top 40 (capped at 60).
     const autocompleteSet = ids(ranked.slice(0, 6))
-    const pageSet = ids(ranked.slice(0, 60).slice(0, 40))
+    const pageSet = ids(ranked.slice(0, 40))
 
     for (const id of autocompleteSet) {
       expect(pageSet).toContain(id)
     }
     expect(pageSet).toEqual(ids(ranked))
-  })
-
-  it('demotes short clips for the page but still lists them (no drops)', () => {
-    // Both survive only as loose subsequence matches (__rel 0.64 / 0.61), so
-    // neither is a direct match and both are demotable.
-    const ranked = filterRankSearchResults(
-      [
-        item({ id: 1, title: 'Inter stellar', release_date: '2014-01-01', popularity: 50 }),
-        item({ id: 2, title: 'Intersteller', release_date: '2014-01-01', popularity: 10 }),
-      ],
-      'interstellar'
-    )
-    expect(ranked.map((r) => r.id)).toEqual([1, 2])
-    expect(ranked[0].__rel).toBeGreaterThan(ranked[1].__rel)
-
-    const pageRows = rankByRuntime(ranked, (id) => (id === 1 ? 3 : 120)) // id 1 is a 3-minute clip
-
-    // Same candidate set — the runtime pass only reorders.
-    expect(ids(pageRows)).toEqual(ids(ranked))
-    // ...and the clip sinks below the full-length entry.
-    expect(pageRows.map((r) => r.id)).toEqual([2, 1])
-  })
-
-  it('never demotes a direct match, even if it is short', () => {
-    const ranked = filterRankSearchResults(results, 'dune')
-    // Every fixture with an id is a direct "dune" match, so a short runtime
-    // must not push any of them down.
-    const pageRows = rankByRuntime(ranked, () => 5)
-
-    expect(pageRows.map((r) => r.id)).toEqual(ranked.map((r) => r.id))
-    expect(ranked.every((r) => r.__rel >= DIRECT_MATCH_SCORE)).toBe(true)
-  })
-})
-
-describe('stripInternalScores', () => {
-  it('removes the internal relevance field handed to the UI', () => {
-    const stripped = stripInternalScores([{ id: 1, title: 'Dune', __rel: 0.92 }])
-    expect(stripped).toEqual([{ id: 1, title: 'Dune' }])
-    expect('__rel' in stripped[0]).toBe(false)
   })
 })
