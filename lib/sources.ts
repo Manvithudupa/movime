@@ -6,19 +6,21 @@
 // rotated domains; vidsrc.su has no TV servers), VidEasy (shut down), VidFast
 // and CineSrc (stuck loading), P-Stream (CSP frame-ancestors 'self'), and
 // Spenflix (its new host serves a bot challenge instead of a player).
-// VidSpark was added after verifying both modes. FilmU and VidRift were
-// added in the same way during the follow-up pass.
+// FilmU and VidRift were added in the follow-up pass. VidSpark was removed in
+// December 2026 because its domain (vidspark.to) no longer resolves.
 //
 // Earlier removals (Aug 2026): MoviesAPI, GoDrive, EmbedSU, Hexa, VidSrcXyz,
 // VidSrcVIP, VidSrcCC, SmashyStream, AutoEmbed, Vidify, Flicky, Vidora,
 // StreamFlix, VidJoy, Frembed, SuperEmbed, and MultiEmbed.
+//
+// Embeds are intentionally NOT sandboxed: these providers refuse to play in a
+// sandboxed iframe. Manual source switching is provided in the watch UI.
 export const availableSources = [
     // ── Embed providers ───────────────────────────────────────────────────
     {
         id: 'CinemaOS',
         name: 'CinemaOS',
         isFrench: false,
-        requiresNoSandbox: true,
         urls: {
             // .in is the live host (cinemaos.tech is DNS-blocked in some
             // regions). Its own play buttons link to these /watch routes;
@@ -31,7 +33,6 @@ export const availableSources = [
         id: 'VidNest',
         name: 'VidNest',
         isFrench: false,
-        requiresNoSandbox: true,
         playerType: 'embed',
         urls: {
             // Movie playback needs server=gama; the TV route 404s with that
@@ -44,31 +45,19 @@ export const availableSources = [
         id: 'MappleTV',
         name: 'MappleTV',
         isFrench: false,
-        requiresNoSandbox: true,
         playerType: 'embed',
         urls: {
-            // file-1 domain (mapple.rip) kept as verified
-            movie: 'https://mapple.rip/watch/movie/{id}?autoPlay=true&theme=#9900ff',
-            tv: 'https://mapple.rip/watch/tv/{id}-{season}-{episode}?nextButton=true&autoPlay=true&theme=#9900ff'
-        }
-    },
-    {
-        id: 'vidspark',
-        name: 'VidSpark',
-        isFrench: false,
-        requiresNoSandbox: true,
-        playerType: 'embed',
-        urls: {
-            // verified Nov 2026 (renders a real player for movies and TV)
-            movie: 'https://vidspark.to/movie/{id}',
-            tv: 'https://vidspark.to/tv/{id}/{season}/{episode}'
+            // file-1 domain (mapple.rip) kept as verified. The theme colour's
+            // '#' MUST be percent-encoded (%23) or it starts a URL fragment
+            // and the query string (including the quality param) is lost.
+            movie: 'https://mapple.rip/watch/movie/{id}?autoPlay=true&theme=%239900ff',
+            tv: 'https://mapple.rip/watch/tv/{id}-{season}-{episode}?nextButton=true&autoPlay=true&theme=%239900ff'
         }
     },
     {
         id: 'vidlink',
         name: 'VidLink',
         isFrench: false,
-        requiresNoSandbox: true,
         playerType: 'embed',
         urls: {
             // verified live Aug 2026 (renders a real <video> player)
@@ -80,7 +69,6 @@ export const availableSources = [
         id: 'vidzee',
         name: 'VidZee',
         isFrench: false,
-        requiresNoSandbox: true,
         playerType: 'embed',
         urls: {
             movie: 'https://player.vidzee.wtf/embed/movie/{id}',
@@ -91,7 +79,6 @@ export const availableSources = [
         id: 'filmu',
         name: 'FilmU',
         isFrench: false,
-        requiresNoSandbox: true,
         playerType: 'embed',
         urls: {
             // verified Nov 2026: movie and episode both render a real <video>
@@ -103,7 +90,6 @@ export const availableSources = [
         id: 'vidrift',
         name: 'VidRift',
         isFrench: false,
-        requiresNoSandbox: true,
         playerType: 'embed',
         urls: {
             // verified Nov 2026: both modes play; movie needs autoplay

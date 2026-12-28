@@ -37,7 +37,7 @@ const MOVIE = {
   genres: [{ id: 28, name: 'Action' }], genre_ids: [28],
   credits: { cast: [{ id: 1, name: 'Russell Crowe', character: 'Maximus', profile_path: '/c1.jpg', order: 0 }] },
   videos: { results: [{ id: 'v1', key: 'FI1ylg4GKv8', name: 'Trailer', site: 'YouTube', type: 'Trailer' }] },
-  similar: { results: [{ id: 98, title: 'Similar Movie', overview: 'similar', poster_path: '/s1.jpg', vote_average: 7, media_type: 'movie' }] },
+  recommendations: { results: [{ id: 98, title: 'Recommended Movie', overview: 'recommended', poster_path: '/s1.jpg', vote_average: 7, media_type: 'movie', original_language: 'en', genre_ids: [28] }] },
   images: { backdrops: [], posters: [] },
   release_dates: { results: [] },
 }
@@ -50,7 +50,7 @@ const SHOW = {
   seasons: [{ id: 1, season_number: 1, episode_count: 10, name: 'Season 1', overview: '', poster_path: null, air_date: '2011-04-17' }],
   credits: { cast: [{ id: 2, name: 'Emilia Clarke', character: 'Daenerys', profile_path: '/c2.jpg', order: 0 }] },
   videos: { results: [{ id: 'v2', key: 'KPLWWIOCOOQ', name: 'Trailer', site: 'YouTube', type: 'Trailer' }] },
-  similar: { results: [{ id: 99, name: 'Similar Show', overview: 'similar', poster_path: '/s2.jpg', vote_average: 7, media_type: 'tv' }] },
+  recommendations: { results: [{ id: 99, name: 'Recommended Show', overview: 'recommended', poster_path: '/s2.jpg', vote_average: 7, media_type: 'tv', original_language: 'en', genre_ids: [18] }] },
   images: { backdrops: [], posters: [] },
   content_ratings: { results: [] },
 }
@@ -174,7 +174,7 @@ for (const { route, check, expect } of ROUTES) {
       url.includes('youtube.com') || url.includes('fonts.g') ||
       // Third-party video embeds are unreachable in CI — abort fast instead
       // of letting the iframes hang page load.
-      /(cinemaos|vidnest|mapple|vidspark|vidlink|vidzee|filmu|vidrift)/.test(url)
+      /(cinemaos|vidnest|mapple|vidlink|vidzee|filmu|vidrift)/.test(url)
     ) {
       req.abort()
     } else {

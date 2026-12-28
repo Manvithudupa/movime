@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import {
   getVideoUrl,
   formatRuntime,
   filterAdultContent,
+  fetchNetflixContent,
   getLocalStorage,
   setLocalStorage,
 } from '../utils'
@@ -40,12 +41,6 @@ describe('getVideoUrl', () => {
     )
   })
 
-  it('builds the VidSpark TV URL with season and episode', () => {
-    expect(getVideoUrl('vidspark', '123', 'tv', 2, 5)).toBe(
-      'https://vidspark.to/tv/123/2/5'
-    )
-  })
-
   it('builds the FilmU movie URL', () => {
     expect(getVideoUrl('filmu', '123', 'movie')).toBe('https://embed.filmu.in/movie/123')
   })
@@ -58,6 +53,54 @@ describe('getVideoUrl', () => {
 
   it('returns an empty string for an unknown source', () => {
     expect(getVideoUrl('does-not-exist', '123', 'movie')).toBe('')
+  })
+
+  it('keeps the MappleTV theme colour encoded and puts quality in the query string', () => {
+    const movieUrl = getVideoUrl('MappleTV', '603', 'movie', undefined, undefined, '1080p')
+    const tvUrl = getVideoUrl('MappleTV', '1399', 'tv', 1, 2, '720p')
+
+    for (const url of [movieUrl, tvUrl]) {
+      expect(url).not.toContain('#')
+      expect(url).toContain('theme=%239900ff')
+      expect(url).toContain('?') // query string survived
+      const parsed = new URL(url)
+      expect(parsed.hash).toBe('')
+      expect(parsed.searchParams.get('theme')).toBe('#9900ff')
+      expect(parsed.searchParams.get('quality')).toBe(movieUrl === url ? '1080p' : '720p')
+    }
+  })
+})
+
+describe('fetchNetflixContent', () => {
+  beforeEach(() => {
+    localStorage.clear()
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('interleaves movies and TV shows and sets media_type without dropping TV', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      const isMovie = String(url).includes('discover/movie')
+      const results = Array.from({ length: 15 }, (_, index) => ({
+        id: isMovie ? 100 + index : 200 + index,
+        title: isMovie ? `Movie ${index}` : undefined,
+        name: isMovie ? undefined : `Show ${index}`,
+        poster_path: '/p.jpg',
+        overview: 'safe overview',
+        vote_average: 7,
+      }))
+      return { ok: true, json: async () => ({ page: 1, results }) }
+    }))
+
+    const data = await fetchNetflixContent(1)
+
+    expect(data.results).toHaveLength(20)
+    expect(data.results[0]).toMatchObject({ id: 100, media_type: 'movie' })
+    expect(data.results[1]).toMatchObject({ id: 200, media_type: 'tv' })
+    expect(data.results.filter((item: { media_type?: string }) => item.media_type === 'movie')).toHaveLength(10)
+    expect(data.results.filter((item: { media_type?: string }) => item.media_type === 'tv')).toHaveLength(10)
   })
 })
 
