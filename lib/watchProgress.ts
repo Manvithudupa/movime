@@ -13,6 +13,24 @@ export interface EpisodeLike {
   episode_number: number;
 }
 
+export type ProgressLoadStatus = 'idle' | 'loading' | 'ready' | 'error';
+
+/**
+ * Progress may only be loaded/saved after auth has finished loading and the
+ * saved entry for this exact title loaded successfully. A failed load is not
+ * the same as "no saved progress", so it must block saves entirely.
+ */
+export const canPersistProgress = ({
+  authLoading,
+  progressLoadStatus,
+}: {
+  authLoading: boolean;
+  progressLoadStatus: ProgressLoadStatus;
+}): boolean => {
+  if (authLoading) return false;
+  return progressLoadStatus === 'ready';
+};
+
 export const getRealSeasons = <T extends SeasonLike>(
   seasons: T[] | null | undefined
 ): T[] =>

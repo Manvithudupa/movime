@@ -6,6 +6,7 @@ import {
   findSavedProgressForTarget,
   resolveTargetSeason,
   resolveTargetEpisode,
+  canPersistProgress,
 } from '../watchProgress'
 
 const entry = (overrides: Partial<ContinueWatchingItem> = {}): ContinueWatchingItem => ({
@@ -58,6 +59,16 @@ describe('saved entry lookup', () => {
 
     const movie = entry({ content_id: 603, content_type: 'movie', season_number: null, episode_number: null })
     expect(findSavedProgressForTarget([movie], 603, 'movie')?.content_id).toBe(603)
+  })
+})
+
+describe('canPersistProgress', () => {
+  it('blocks progress saves until auth loading finishes and the saved-entry load succeeds', () => {
+    expect(canPersistProgress({ authLoading: true, progressLoadStatus: 'ready' })).toBe(false)
+    expect(canPersistProgress({ authLoading: false, progressLoadStatus: 'idle' })).toBe(false)
+    expect(canPersistProgress({ authLoading: false, progressLoadStatus: 'loading' })).toBe(false)
+    expect(canPersistProgress({ authLoading: false, progressLoadStatus: 'error' })).toBe(false)
+    expect(canPersistProgress({ authLoading: false, progressLoadStatus: 'ready' })).toBe(true)
   })
 })
 

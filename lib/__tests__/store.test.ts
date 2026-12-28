@@ -257,6 +257,127 @@ describe('continue watching store', () => {
     }
   })
 
+  it('loads the saved entry for the exact title instead of relying on the recent list', async () => {
+    const savedRow = {
+      id: 'row-old',
+      content_id: 550,
+      content_type: 'movie',
+      title: 'Fight Club',
+      poster_path: null,
+      backdrop_path: null,
+      season_number: null,
+      episode_number: null,
+      episode_title: null,
+      progress_seconds: 900,
+      duration_seconds: 1000,
+      progress_percentage: 90,
+      is_completed: false,
+      updated_at: '2025-01-01T00:00:00.000Z',
+    }
+    const fetchMock = vi.fn(async (_url: string) => ({
+      ok: true,
+      status: 200,
+      json: async () => [savedRow],
+    }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    try {
+      const result = await useContinueWatchingStore.getState().fetchSavedEntry(true, 550, 'movie')
+      const url = String(fetchMock.mock.calls[0][0])
+      expect(url).toContain('content_id=550')
+      expect(url).toContain('content_type=movie')
+      expect(result.status).toBe('ready')
+      if (result.status === 'ready') {
+        expect(result.entry?.progress_seconds).toBe(900)
+      }
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('treats a failed or 401 saved-entry load as an error, never as empty progress', async () => {
+    for (const status of [401, 500]) {
+      vi.stubGlobal('fetch', vi.fn(async () => ({
+        ok: false,
+        status,
+        json: async () => ({ error: 'Session expired' }),
+      })))
+      try {
+        const result = await useContinueWatchingStore.getState().fetchSavedEntry(true, 550, 'movie')
+        expect(result.status).toBe('error')
+      } finally {
+        vi.unstubAllGlobals()
+      }
+    }
+
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      throw new Error('network down')
+    }))
+    try {
+      const result = await useContinueWatchingStore.getState().fetchSavedEntry(true, 550, 'movie')
+      expect(result.status).toBe('error')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('loads a guest saved entry from localStorage', async () => {
+    localStorage.setItem(
+      'continueWatching',
+      JSON.stringify([
+        {
+          id: 'guest-1',
+          content_id: 550,
+          content_type: 'movie',
+          title: 'Fight Club',
+          poster_path: null,
+          backdrop_path: null,
+          season_number: null,
+          episode_number: null,
+          episode_title: null,
+          progress_seconds: 420,
+          duration_seconds: 1000,
+          progress_percentage: 42,
+          is_completed: false,
+          updated_at: '2026-01-01T00:00:00.000Z',
+        },
+      ])
+    )
+
+    const result = await useContinueWatchingStore.getState().fetchSavedEntry(false, 550, 'movie')
+    expect(result.status).toBe('ready')
+    if (result.status === 'ready') {
+      expect(result.entry?.progress_seconds).toBe(420)
+    }
+  })
+
+  it('ignores an in-flight saved-entry load after the user changes', async () => {
+    let resolveResponse: (value: { ok: boolean; status: number; json: () => Promise<unknown[]> }) => void = () => {}
+    const pending = new Promise<{ ok: boolean; status: number; json: () => Promise<unknown[]> }>((resolve) => {
+      resolveResponse = resolve
+    })
+    const fetchMock = vi.fn(() => pending)
+    vi.stubGlobal('fetch', fetchMock)
+
+    try {
+      const request = useContinueWatchingStore.getState().fetchSavedEntry(true, 550, 'movie')
+      await Promise.resolve()
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+
+      useContinueWatchingStore.getState().reset()
+      resolveResponse({
+        ok: true,
+        status: 200,
+        json: async () => [{ content_id: 550, content_type: 'movie', progress_seconds: 900 }],
+      })
+
+      const result = await request
+      expect(result.status).toBe('error')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('ignores an in-flight signed-in response after the session is cleared', async () => {
     let resolveResponse: (value: { ok: boolean; json: () => Promise<unknown[]> }) => void = () => {}
     const pending = new Promise<{ ok: boolean; json: () => Promise<unknown[]> }>((resolve) => {

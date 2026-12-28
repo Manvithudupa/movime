@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { getLocalStorage, setLocalStorage } from './utils';
+import { findSavedEntry } from './watchProgress';
 
 export interface WatchlistItem {
   id: string | number
@@ -206,6 +207,10 @@ const CONTINUE_WATCHING_CACHE_TTL = 30 * 1000 // 30 seconds cache
 export const CONTINUE_WATCHING_DEFAULT_LIMIT = 20
 export const CONTINUE_WATCHING_HISTORY_LIMIT = 200
 
+export type SavedEntryLoadResult =
+  | { status: 'ready'; entry: ContinueWatchingItem | null }
+  | { status: 'error' }
+
 interface ContinueWatchingStore {
   items: ContinueWatchingItem[]
   count: number
@@ -214,6 +219,11 @@ interface ContinueWatchingStore {
   isLoading: boolean
   hasLoaded: boolean
   fetch: (isSignedIn: boolean, limit?: number) => Promise<void>
+  fetchSavedEntry: (
+    isSignedIn: boolean,
+    contentId: number,
+    contentType: 'movie' | 'tv'
+  ) => Promise<SavedEntryLoadResult>
   upsert: (item: Partial<ContinueWatchingItem>, isSignedIn: boolean) => Promise<void>
   remove: (contentId: number, contentType: string, isSignedIn: boolean, seasonNumber?: number, episodeNumber?: number) => Promise<void>
   clear: () => void
@@ -308,6 +318,35 @@ export const useContinueWatchingStore = create<ContinueWatchingStore>((set, get)
         continueWatchingInFlightLimit = 0
       }
     }
+  },
+
+  // Load the saved entry for one exact title. The recent-list fetch is capped
+  // at 20 rows, so older titles are absent from it and used to look brand new
+  // (and get saved back as 0). A failed or unauthorized load is reported as an
+  // error so the watch page never treats it as "no saved progress".
+  fetchSavedEntry: async (isSignedIn, contentId, contentType) => {
+    const generation = continueWatchingGeneration
+    if (isSignedIn) {
+      try {
+        const params = new URLSearchParams({
+          content_id: String(contentId),
+          content_type: contentType,
+        })
+        const response = await fetch(`/api/continue-watching?${params.toString()}`)
+        if (generation !== continueWatchingGeneration) return { status: 'error' }
+        if (!response.ok) return { status: 'error' }
+        const data = await response.json()
+        if (generation !== continueWatchingGeneration) return { status: 'error' }
+        const rows = Array.isArray(data) ? (data as ContinueWatchingItem[]) : []
+        return { status: 'ready', entry: findSavedEntry(rows, contentId, contentType) }
+      } catch {
+        return { status: 'error' }
+      }
+    }
+
+    const saved = readLocalList<ContinueWatchingItem>('continueWatching')
+    if (generation !== continueWatchingGeneration) return { status: 'error' }
+    return { status: 'ready', entry: findSavedEntry(saved, contentId, contentType) }
   },
 
   upsert: async (item, isSignedIn) => {

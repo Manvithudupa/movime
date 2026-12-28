@@ -51,7 +51,7 @@
 
 ## 🛡️ Security & performance hardening
 
-A focused pass on the API surface and delivery, verified by typecheck, lint, unit tests (122 passing) and a production build.
+A focused pass on the API surface and delivery, verified by typecheck, lint, unit tests (139 passing) and a production build.
 
 - **Shared input validation** — `lib/validation.ts` centralises `parseContentId` and the playback-settings value checks, with unit tests. `Number()` + `Number.isSafeInteger` replaces `parseInt`, so ids like `"12abc"` no longer truncate to `12`, and negative/overflowing ids are rejected up front.
 - **No raw DB errors to clients** — API routes log database errors server-side and return a generic message instead of `error.message` (which could expose column or constraint names).

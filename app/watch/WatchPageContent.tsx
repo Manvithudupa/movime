@@ -14,7 +14,7 @@ import {
   TMDB_IMAGE_BASE_URL
 } from '@/lib/utils';
 import { loadRecommendations } from '@/lib/recommendations';
-import { findSavedEntry, findSavedProgressForTarget, resolveTargetEpisode, resolveTargetSeason } from '@/lib/watchProgress';
+import { canPersistProgress, findSavedProgressForTarget, resolveTargetEpisode, resolveTargetSeason, type ProgressLoadStatus } from '@/lib/watchProgress';
 import { fetchSettings } from '@/lib/settings';
 import { availableSources } from '@/lib/sources';
 import type { Movie, TVShow, Season } from '@/lib/types';
@@ -42,7 +42,7 @@ type WakeLockNavigator = Navigator & {
 function WatchPageContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
-  const { isSignedIn } = useAuth();
+  const { isSignedIn, isLoading: authLoading, user } = useAuth();
   const [content, setContent] = useState<Movie | TVShow | null>(null);
   const [loading, setLoading] = useState(true);
   const [currentSource, setCurrentSource] = useState(availableSources[0]);
@@ -116,9 +116,12 @@ function WatchPageContent() {
   const watchLaterCount = useWatchlistStore((s) => s.count);
   const fetchWatchlist = useWatchlistStore((s) => s.fetch);
   const upsertContinueWatching = useContinueWatchingStore((s) => s.upsert);
-  const fetchContinueWatching = useContinueWatchingStore((s) => s.fetch);
-  const continueWatching = useContinueWatchingStore((s) => s.items);
-  const hasLoadedContinueWatching = useContinueWatchingStore((s) => s.hasLoaded);
+  const fetchSavedEntry = useContinueWatchingStore((s) => s.fetchSavedEntry);
+  const [savedProgress, setSavedProgress] = useState<{
+    key: string | null;
+    status: ProgressLoadStatus;
+    entry: ContinueWatchingItem | null;
+  }>({ key: null, status: 'idle', entry: null });
   const [recommendations, setRecommendations] = useState<any[]>([]);
   const [iframeKey, setIframeKey] = useState(0);
   const contentId = searchParams.get('id');
@@ -127,9 +130,24 @@ function WatchPageContent() {
   const episodeParamStr = searchParams.get('episode');
   const seasonFromQuery = seasonParamStr ? parseInt(seasonParamStr, 10) : undefined;
   const episodeFromQuery = episodeParamStr ? parseInt(episodeParamStr, 10) : undefined;
-
-  const continueWatchingRef = useRef(continueWatching);
-  continueWatchingRef.current = continueWatching;
+  const authUserId = user?.id ?? null;
+  const authIdentity = authUserId ?? 'guest';
+  const validContentType = contentType === 'movie' || contentType === 'tv';
+  // Progress state belongs to one auth identity + one title, so a load result
+  // for a previous user or title can never be used as current progress.
+  const progressKey = contentId && validContentType
+    ? `${authIdentity}:${contentId}:${contentType}`
+    : null;
+  const savedProgressMatchesKey = progressKey !== null && savedProgress.key === progressKey;
+  const savedLoadStatus: ProgressLoadStatus =
+    authLoading || !progressKey
+      ? 'loading'
+      : savedProgressMatchesKey
+        ? savedProgress.status
+        : 'loading';
+  const savedEntryForTitle =
+    savedLoadStatus === 'ready' && savedProgressMatchesKey ? savedProgress.entry : null;
+  const savedLoadSettled = savedLoadStatus === 'ready' || savedLoadStatus === 'error';
   const initialSeasonQueryRef = useRef<number | undefined>(seasonFromQuery);
   const initialEpisodeQueryRef = useRef<number | undefined>(episodeFromQuery);
   const applyUrlParamsRef = useRef(true);
@@ -160,28 +178,65 @@ function WatchPageContent() {
     return () => { cancelled = true; };
   }, [content, contentType]);
 
+  // Wait for auth before loading any account-scoped data. AuthProvider starts
+  // with isLoading=true, so reading guest state before it resolves would mix
+  // guest progress with the signed-in account's progress.
   useEffect(() => {
+    if (authLoading) return;
     fetchWatchlist(!!isSignedIn);
-    fetchContinueWatching(!!isSignedIn);
-  }, [isSignedIn, fetchWatchlist, fetchContinueWatching]);
+  }, [authLoading, isSignedIn, authUserId, fetchWatchlist]);
 
-  // Resolve the opening season for TV only after continue-watching has loaded,
-  // so a show opened without URL params resumes the saved season instead of
-  // starting at S1. Old invalid renumbered seasons fall back safely.
+  // Load the saved entry for the exact title being watched. The recent-list
+  // fetch is capped at 20 rows, so older titles are not in it; saving 0 after
+  // opening them used to wipe their progress. A failed load stays an error and
+  // blocks saving instead of looking like "no saved progress".
   useEffect(() => {
-    if (!content || contentType !== 'tv' || !contentId || !hasLoadedContinueWatching) return;
-    const key = `${contentId}:${contentType}`;
+    if (authLoading || !progressKey || !contentId || !validContentType) return;
+    const numericContentId = Number(contentId);
+    if (!Number.isSafeInteger(numericContentId) || numericContentId <= 0) return;
+
+    let cancelled = false;
+    const requestKey = progressKey;
+    setSavedProgress({ key: requestKey, status: 'loading', entry: null });
+    fetchSavedEntry(!!isSignedIn, numericContentId, contentType).then((result) => {
+      if (cancelled) return;
+      setSavedProgress({
+        key: requestKey,
+        status: result.status,
+        entry: result.status === 'ready' ? result.entry : null,
+      });
+    });
+    return () => { cancelled = true; };
+  }, [authLoading, isSignedIn, authUserId, progressKey, contentId, contentType, validContentType, fetchSavedEntry]);
+
+  // Reset TV resolution whenever the auth identity or title changes so the new
+  // saved entry is resolved from scratch.
+  useEffect(() => {
+    tvInitKeyRef.current = null;
+    setTvInitialized(false);
+    setSeasonReady(false);
+    setResolvedSeasonNumber(null);
+    setSeasonData(null);
+  }, [progressKey]);
+
+  // Resolve the opening season for TV only after auth finished and the exact
+  // saved entry has loaded (or failed), so a show opened without URL params
+  // resumes the saved season instead of starting at S1. Old invalid renumbered
+  // seasons fall back safely.
+  useEffect(() => {
+    if (authLoading || !content || contentType !== 'tv' || !contentId) return;
+    if (!savedLoadSettled) return;
+    const key = progressKey ?? `${contentId}:${contentType}`;
     if (tvInitKeyRef.current === key) return;
     tvInitKeyRef.current = key;
-    const savedEntry = findSavedEntry(continueWatchingRef.current, contentId, 'tv');
     const targetSeason = resolveTargetSeason(
       (content as any).seasons || [],
       applyUrlParamsRef.current ? initialSeasonQueryRef.current : undefined,
-      savedEntry
+      savedEntryForTitle
     );
     setSelectedSeason(targetSeason);
     setTvInitialized(true);
-  }, [content, contentId, contentType, hasLoadedContinueWatching]);
+  }, [authLoading, content, contentId, contentType, savedLoadSettled, savedEntryForTitle, progressKey]);
 
   // Fetch TMDB's real episodes for the selected season and resolve the target
   // episode (URL param > saved episode > first episode). SaveProgress waits
@@ -198,13 +253,12 @@ function WatchPageContent() {
         const data = await fetchSeasonDetails(contentId, selectedSeason);
         if (cancelled || seasonRequestIdRef.current !== requestId) return;
         setSeasonData(data);
-        const savedEntry = findSavedEntry(continueWatchingRef.current, contentId, 'tv');
         const targetEpisode = resolveTargetEpisode({
           episodes: data?.episodes || [],
           selectedSeason,
           seasonFromQuery: applyUrlParamsRef.current ? initialSeasonQueryRef.current : undefined,
           episodeFromQuery: applyUrlParamsRef.current ? initialEpisodeQueryRef.current : undefined,
-          savedEntry,
+          savedEntry: savedEntryForTitle,
         });
         setSelectedEpisode(targetEpisode);
         setResolvedSeasonNumber(selectedSeason);
@@ -215,7 +269,7 @@ function WatchPageContent() {
       }
     })();
     return () => { cancelled = true; };
-  }, [content, contentId, contentType, selectedSeason, tvInitialized]);
+  }, [content, contentId, contentType, selectedSeason, tvInitialized, savedEntryForTitle]);
 
   // Keep the URL's season/episode params in sync with the player state. Wait
   // for the season's episodes so only a validated episode is written.
@@ -311,7 +365,7 @@ function WatchPageContent() {
   }, [autoPlay, contentType, seasonData, selectedEpisode, selectedSeason, content]);
 
   const savedProgressEntry = findSavedProgressForTarget(
-    continueWatching,
+    savedEntryForTitle ? [savedEntryForTitle] : [],
     contentId,
     contentType,
     contentType === 'tv' ? selectedSeason : undefined,
@@ -516,7 +570,8 @@ function WatchPageContent() {
         isSignedIn={isSignedIn}
         upsertContinueWatching={upsertContinueWatching}
         onEpisodeCompleted={handleEpisodeCompleted}
-        hydrated={hasLoadedContinueWatching}
+        authLoading={authLoading}
+        progressLoadStatus={savedLoadStatus}
         targetReady={tvTargetReady}
         savedEntry={savedProgressEntry}
       />
@@ -760,7 +815,8 @@ function WatchPageContent() {
 //
 // IMPORTANT: saved progress for the exact movie/episode is loaded BEFORE the
 // first save. Opening a page never lowers progress or clears is_completed, and
-// TV saves wait until continue-watching hydration + season/episode resolution.
+// saves wait until auth is ready, the exact saved entry loaded successfully,
+// and TV season/episode resolution finished.
 function SaveProgress({
   contentId,
   contentType,
@@ -772,7 +828,8 @@ function SaveProgress({
   isSignedIn,
   upsertContinueWatching,
   onEpisodeCompleted,
-  hydrated,
+  authLoading,
+  progressLoadStatus,
   targetReady,
   savedEntry,
 }: {
@@ -786,10 +843,12 @@ function SaveProgress({
   isSignedIn: boolean;
   upsertContinueWatching: (item: Record<string, any>, isSignedIn: boolean) => Promise<void>;
   onEpisodeCompleted: () => void;
-  hydrated: boolean;
+  authLoading: boolean;
+  progressLoadStatus: ProgressLoadStatus;
   targetReady: boolean;
   savedEntry: ContinueWatchingItem | null;
 }) {
+  const progressReady = canPersistProgress({ authLoading, progressLoadStatus });
   // Fallback runtimes when TMDB doesn't provide one (minutes).
   const DEFAULT_MOVIE_MINUTES = 120;
   const DEFAULT_EPISODE_MINUTES = 45;
@@ -830,12 +889,12 @@ function SaveProgress({
   const latest = useRef({
     contentId, contentType, content, contentTitle, seasonData,
     selectedSeason, selectedEpisode, isSignedIn, upsertContinueWatching,
-    onEpisodeCompleted, hydrated, targetReady, durationSeconds,
+    onEpisodeCompleted, progressReady, targetReady, durationSeconds,
   });
   latest.current = {
     contentId, contentType, content, contentTitle, seasonData,
     selectedSeason, selectedEpisode, isSignedIn, upsertContinueWatching,
-    onEpisodeCompleted, hydrated, targetReady, durationSeconds,
+    onEpisodeCompleted, progressReady, targetReady, durationSeconds,
   };
 
   const saveProgress = useCallback((allowAdvance = true) => {
@@ -843,13 +902,14 @@ function SaveProgress({
       contentId: cId, contentType: cType, content: c, contentTitle: cTitle, seasonData: sData,
       selectedSeason: sSeason, selectedEpisode: sEpisode, isSignedIn: signedIn,
       upsertContinueWatching: upsert, onEpisodeCompleted: onCompleted,
-      hydrated: isHydrated, targetReady: isReady, durationSeconds: duration,
+      progressReady: isProgressReady, targetReady: isReady, durationSeconds: duration,
     } = latest.current;
 
     if (!cId || !c) return;
-    // Never save before hydration, TV target resolution, or target init. This
-    // prevents an initial save from overwriting saved progress with 0 / S1E1.
-    if (!isHydrated || !isReady || !initializedRef.current) return;
+    // Never save until auth finished, the exact saved entry loaded, TV target
+    // resolved, and target init finished. A failed saved-entry load is not
+    // "no progress" — it blocks saving entirely.
+    if (!isProgressReady || !isReady || !initializedRef.current) return;
     if (String(c.id) !== String(cId)) return;
     if (targetKeyRef.current !== targetKey) return;
 
@@ -898,9 +958,14 @@ function SaveProgress({
 
   // Load the saved entry for this exact movie/episode first, then allow saves.
   // No save runs here for an existing entry, so merely opening the page never
-  // modifies saved progress or clears is_completed.
+  // modifies saved progress or clears is_completed. Wait for auth to finish
+  // and for the exact saved-entry load to succeed before initializing at all.
   useEffect(() => {
-    if (!hydrated || !targetReady) return;
+    if (!progressReady) {
+      initializedRef.current = false;
+      return;
+    }
+    if (!targetReady) return;
     if (targetKeyRef.current !== targetKey) {
       targetKeyRef.current = targetKey;
       watchedSecondsRef.current = 0;
@@ -918,7 +983,7 @@ function SaveProgress({
     // Brand-new target: create the Continue Watching entry after initialization.
     const initialSave = setTimeout(() => saveProgress(), 0);
     return () => clearTimeout(initialSave);
-  }, [hydrated, targetReady, targetKey, saveProgress]);
+  }, [progressReady, targetReady, targetKey, saveProgress]);
 
   // Interval tick: accumulate active watch time and persist progress, plus a
   // final save when the tab is hidden and when the page unmounts.
@@ -926,7 +991,7 @@ function SaveProgress({
     const tick = () => {
       const now = Date.now();
       // Only count time while initialized, ready, visible and focused.
-      if (initializedRef.current && latest.current.targetReady && latest.current.hydrated) {
+      if (initializedRef.current && latest.current.targetReady && latest.current.progressReady) {
         if (document.visibilityState === 'visible' && document.hasFocus()) {
           watchedSecondsRef.current += (now - lastTickRef.current) / 1000;
         }
@@ -940,7 +1005,7 @@ function SaveProgress({
     const handleVisibility = () => {
       const now = Date.now();
       if (document.visibilityState === 'hidden') {
-        if (initializedRef.current && latest.current.targetReady && latest.current.hydrated) {
+        if (initializedRef.current && latest.current.targetReady && latest.current.progressReady) {
           watchedSecondsRef.current += (now - lastTickRef.current) / 1000;
         }
         lastTickRef.current = now;
@@ -961,7 +1026,7 @@ function SaveProgress({
         document.visibilityState === 'visible' &&
         initializedRef.current &&
         latest.current.targetReady &&
-        latest.current.hydrated
+        latest.current.progressReady
       ) {
         watchedSecondsRef.current += (now - lastTickRef.current) / 1000;
       }
