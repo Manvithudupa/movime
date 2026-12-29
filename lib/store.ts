@@ -32,11 +32,9 @@ interface WatchlistStore {
   isLoading: boolean
   fetch: (isSignedIn: boolean) => Promise<void>
   add: (item: WatchlistItem) => void
-  toggle: (item: WatchlistItem) => void
   remove: (contentId: number, contentType?: 'movie' | 'tv') => void
   updateStatus: (contentId: number, status: string, contentType?: 'movie' | 'tv') => void
   clear: () => void
-  isInWatchlist: (contentId: number, contentType?: 'movie' | 'tv') => boolean
 }
 
 // TMDB shares its numeric id space between movies and TV, so content_id alone
@@ -139,20 +137,6 @@ export const useWatchlistStore = create<WatchlistStore>((set, get) => ({
     })
   },
 
-  // Toggle: add if absent, remove if present
-  toggle: (item) => {
-    set((state) => {
-      if (state.items.some(i => matchesItem(i, item.content_id, item.content_type))) {
-        const newItems = state.items.filter(
-          i => !matchesItem(i, item.content_id, item.content_type)
-        )
-        return { items: newItems, count: newItems.length }
-      }
-      const newItems = [...state.items, item]
-      return { items: newItems, count: newItems.length }
-    })
-  },
-
   remove: (contentId, contentType) => {
     set((state) => {
       const newItems = state.items.filter(i => !matchesItem(i, contentId, contentType))
@@ -171,10 +155,6 @@ export const useWatchlistStore = create<WatchlistStore>((set, get) => ({
   clear: () => {
     watchlistGeneration++
     set({ items: [], count: 0, lastFetched: 0, isLoading: false })
-  },
-
-  isInWatchlist: (contentId, contentType) => {
-    return get().items.some(i => matchesItem(i, contentId, contentType))
   },
 }))
 

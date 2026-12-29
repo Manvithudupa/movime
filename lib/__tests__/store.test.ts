@@ -44,16 +44,6 @@ describe('watchlist store', () => {
     expect(useWatchlistStore.getState().items[0].status).toBe('watching')
   })
 
-  it('toggle removes an existing item and adds if absent', () => {
-    const { toggle } = useWatchlistStore.getState()
-    toggle(watchlistItem())
-    expect(useWatchlistStore.getState().count).toBe(1)
-    toggle(watchlistItem())
-    expect(useWatchlistStore.getState().count).toBe(0)
-    toggle(watchlistItem())
-    expect(useWatchlistStore.getState().count).toBe(1)
-  })
-
   it('updates status', () => {
     const { add, updateStatus } = useWatchlistStore.getState()
     add(watchlistItem())
@@ -69,8 +59,9 @@ describe('watchlist store', () => {
     add(watchlistItem({ id: 8, content_id: 7, content_type: 'tv', title: 'Same Id Show' }))
 
     expect(useWatchlistStore.getState().count).toBe(2)
-    expect(useWatchlistStore.getState().isInWatchlist(7, 'movie')).toBe(true)
-    expect(useWatchlistStore.getState().isInWatchlist(7, 'tv')).toBe(true)
+    const both = useWatchlistStore.getState().items
+    expect(both.some((i) => i.content_id === 7 && i.content_type === 'movie')).toBe(true)
+    expect(both.some((i) => i.content_id === 7 && i.content_type === 'tv')).toBe(true)
 
     // Status updates and removals stay scoped to one type.
     useWatchlistStore.getState().updateStatus(7, 'watching', 'tv')

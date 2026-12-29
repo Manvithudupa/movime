@@ -30,7 +30,6 @@ interface SearchAutocompleteProps {
 }
 
 interface AutocompleteSuggestion {
-  type: 'recent' | 'trending' | 'live'
   label: string
   id?: number
   mediaType?: string
@@ -111,7 +110,6 @@ export default function SearchAutocomplete({
               ? record.first_air_date
               : ''
           return {
-            type: 'live' as const,
             label: title || name || '',
             id: Number.isFinite(numericId) ? numericId : undefined,
             mediaType: record.media_type === 'movie' || record.media_type === 'tv'
@@ -210,7 +208,6 @@ export default function SearchAutocomplete({
   const handleSelectRecent = (recent: RecentSearch) => {
     if (recent.id != null && recent.mediaType) {
       handleSelectLive({
-        type: 'recent',
         label: recent.label,
         id: recent.id,
         mediaType: recent.mediaType,

@@ -67,19 +67,6 @@ export interface TVShow {
   };
 }
 
-// User and Authentication Types
-export interface User {
-  id: string;
-  name: string | null;
-  email: string | null;
-  image: string | null;
-  bio: string | null;
-  location: string | null;
-  website: string | null;
-  watchLater: WatchLaterItem[];
-  createdAt: string;
-}
-
 export interface Genre {
   id: number;
   name: string;
@@ -137,10 +124,3 @@ export interface ContentItem {
   status?: string;
 }
 
-interface WatchLaterItem {
-  id: number;
-  type: 'movie' | 'tv';
-  title: string;
-  poster: string;
-  addedAt: string;
-}
