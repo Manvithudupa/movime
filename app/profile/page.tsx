@@ -40,7 +40,6 @@ export default function ProfilePage() {
     location: '',
     website: '',
   })
-  const [showSearch] = useState(false)
   const watchLaterCount = useWatchlistStore((s) => s.count)
   const fetchWatchlist = useWatchlistStore((s) => s.fetch)
   const continueWatchingItems = useContinueWatchingStore((s) => s.items)
@@ -251,7 +250,7 @@ export default function ProfilePage() {
     return (
       <SkeletonPageLayout
         currentView="profile"
-        showSearch={showSearch}
+        showSearch={false}
         watchLaterCount={watchLaterCount}
         onViewChange={handleViewChange}
       >
@@ -333,7 +332,7 @@ export default function ProfilePage() {
     <div className="min-h-screen bg-black text-white">
       <Navbar
       currentView="profile"
-      showSearch={showSearch}
+      showSearch={false}
       watchLaterCount={watchLaterCount}
       onViewChange={handleViewChange}
     />

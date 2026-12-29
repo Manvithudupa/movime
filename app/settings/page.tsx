@@ -23,7 +23,6 @@ export default function SettingsPage() {
   const [defaultQuality, setDefaultQuality] = useState(DEFAULT_SETTINGS.defaultQuality);
   const [autoPlay, setAutoPlay] = useState(true);
   const [loading, setLoading] = useState(true);
-  const [showSearch] = useState(false);
   const watchLaterCount = useWatchlistStore((s) => s.count);
   const fetchWatchlist = useWatchlistStore((s) => s.fetch);
 
@@ -130,7 +129,7 @@ export default function SettingsPage() {
     return (
       <SkeletonPageLayout
         currentView="settings"
-        showSearch={showSearch}
+        showSearch={false}
         watchLaterCount={watchLaterCount}
         onViewChange={handleViewChange}
       >
@@ -143,7 +142,7 @@ export default function SettingsPage() {
     <div className="min-h-screen bg-black text-white">
       <Navbar
         currentView="settings"
-        showSearch={showSearch}
+        showSearch={false}
         watchLaterCount={watchLaterCount}
         onViewChange={handleViewChange}
       />

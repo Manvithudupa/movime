@@ -34,7 +34,6 @@ export default function WatchlistPage() {
   const { isSignedIn } = useAuth()
   const [loading, setLoading] = useState(true)
   const [filter, setFilter] = useState<WatchStatus | 'all'>('all')
-  const [showSearch] = useState(false)
   const storeItems = useWatchlistStore((s) => s.items)
   const watchLaterCount = useWatchlistStore((s) => s.count)
   const fetchWatchlist = useWatchlistStore((s) => s.fetch)
@@ -204,7 +203,7 @@ export default function WatchlistPage() {
     <div className="min-h-screen bg-black text-white">
       <Navbar
         currentView="watchlist"
-        showSearch={showSearch}
+        showSearch={false}
         watchLaterCount={watchLaterCount}
         onViewChange={handleViewChange}
       />

@@ -180,7 +180,6 @@ function DetailsPageContent() {
         }
       } catch (error) {
         console.error('Error updating watchlist:', error);
-        if (!isSignedIn) toggleWatchLaterLocal();
       }
     } else if (status) {
       // Guest with an explicit status: add or update the item in the local

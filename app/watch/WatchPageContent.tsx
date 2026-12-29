@@ -111,7 +111,6 @@ function WatchPageContent() {
   const [tvInitialized, setTvInitialized] = useState(false);
   const [seasonReady, setSeasonReady] = useState(false);
   const [resolvedSeasonNumber, setResolvedSeasonNumber] = useState<number | null>(null);
-  const [showSearch] = useState(false);
   const watchLaterCount = useWatchlistStore((s) => s.count);
   const fetchWatchlist = useWatchlistStore((s) => s.fetch);
   const upsertContinueWatching = useContinueWatchingStore((s) => s.upsert);
@@ -356,7 +355,7 @@ function WatchPageContent() {
     return (
       <SkeletonPageLayout
         currentView="watch"
-        showSearch={showSearch}
+        showSearch={false}
         watchLaterCount={watchLaterCount}
         onViewChange={(view) => router.push(getViewPath(view))}
       >
@@ -396,7 +395,7 @@ function WatchPageContent() {
     >
       <Navbar
         currentView="watch"
-        showSearch={showSearch}
+        showSearch={false}
         watchLaterCount={watchLaterCount}
         onViewChange={(view) => router.push(getViewPath(view))}
       />
