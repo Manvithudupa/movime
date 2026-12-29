@@ -39,27 +39,36 @@ export default function AniListCharacterPicker({ onSelect, onClose, currentChara
   }, [onClose])
 
   useEffect(() => {
-    if (!searchQuery.trim()) {
+    const trimmed = searchQuery.trim()
+    if (!trimmed) {
       setCharacters([])
+      setLoading(false)
       return
     }
 
+    // Ignore a response that arrives after the query changed or the picker closed.
+    let cancelled = false
     const debounce = setTimeout(async () => {
       setLoading(true)
       try {
-        const response = await fetch(`/api/anilist/character?q=${encodeURIComponent(searchQuery)}`)
+        const response = await fetch(`/api/anilist/character?q=${encodeURIComponent(trimmed)}`)
+        if (cancelled) return
         if (response.ok) {
           const data = await response.json()
+          if (cancelled) return
           setCharacters(data.characters || [])
         }
       } catch (error) {
-        console.error('Error searching characters:', error)
+        if (!cancelled) console.error('Error searching characters:', error)
       } finally {
-        setLoading(false)
+        if (!cancelled) setLoading(false)
       }
     }, 400)
 
-    return () => clearTimeout(debounce)
+    return () => {
+      cancelled = true
+      clearTimeout(debounce)
+    }
   }, [searchQuery])
 
   return (
