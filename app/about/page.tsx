@@ -81,7 +81,7 @@ export default function AboutPage() {
               </div>
               <h3 className="text-xl font-bold mb-3 text-white">Multiple Sources</h3>
               <p className="text-gray-400">
-                Access content from 20+ streaming sources, ensuring availability and quality options for all users.
+                Access content from 7 verified streaming sources, ensuring availability and quality options for all users.
               </p>
             </div>
 
