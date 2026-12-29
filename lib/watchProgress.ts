@@ -170,3 +170,44 @@ export const resolveTargetEpisode = ({
 
   return firstEpisode;
 };
+
+export interface NextEpisodeTarget {
+  seasonNumber: number;
+  episodeNumber: number;
+}
+
+/**
+ * Target for the manual "Next episode" button: the next episode in the
+ * current season, or episode 1 of the next real season after the last episode.
+ * Returns null when there is no next episode (or the season is not loaded).
+ */
+export const getNextEpisodeTarget = ({
+  seasons,
+  episodes,
+  selectedSeason,
+  selectedEpisode,
+}: {
+  seasons: SeasonLike[] | null | undefined;
+  episodes: EpisodeLike[] | null | undefined;
+  selectedSeason: number;
+  selectedEpisode: number;
+}): NextEpisodeTarget | null => {
+  const validEpisodes = (Array.isArray(episodes) ? episodes : [])
+    .map((episode) => Number(episode?.episode_number))
+    .filter((num) => Number.isInteger(num) && num > 0)
+    .sort((a, b) => a - b);
+  if (validEpisodes.length === 0) return null;
+
+  const currentIndex = validEpisodes.indexOf(selectedEpisode);
+  if (currentIndex < 0) return null;
+  if (currentIndex < validEpisodes.length - 1) {
+    return { seasonNumber: selectedSeason, episodeNumber: validEpisodes[currentIndex + 1] };
+  }
+
+  const nextSeason = getRealSeasons(seasons).find(
+    (season) => Number(season.season_number) > selectedSeason
+  );
+  if (!nextSeason) return null;
+
+  return { seasonNumber: Number(nextSeason.season_number), episodeNumber: 1 };
+};

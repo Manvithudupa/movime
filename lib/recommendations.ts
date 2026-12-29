@@ -122,7 +122,7 @@ export const rankRecommendations = (
       continue;
     }
 
-    if (blockedMovieIds.includes(String(raw.id))) continue;
+    if (mediaType === 'movie' && blockedMovieIds.includes(String(raw.id))) continue;
     if (!raw.poster_path) continue;
     if (filterAdultContent([raw], false).length === 0) continue;
     if (wantAnime && !candidateIsAnime(raw)) continue;

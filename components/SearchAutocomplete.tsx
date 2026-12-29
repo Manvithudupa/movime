@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState, useEffect, useRef, useMemo } from 'react'
+import React, { useState, useEffect, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import { motion, AnimatePresence } from 'framer-motion'
 import { TMDB_IMAGE_BASE_URL, getLocalStorage, setLocalStorage } from '@/lib/utils'
@@ -162,27 +162,6 @@ export default function SearchAutocomplete({
     document.addEventListener('mousedown', handleClickOutside)
     return () => document.removeEventListener('mousedown', handleClickOutside)
   }, [inputRef, onFocusChange])
-
-  // Build the suggestions list
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const suggestions = useMemo((): AutocompleteSuggestion[] => {
-    if (query.trim().length >= 2) {
-      // Filtered recent matching query + TMDB live suggestions
-      const filteredRecent = recentSearches
-        .filter(r => r.label.toLowerCase().includes(query.toLowerCase()) && r.label.toLowerCase() !== query.toLowerCase())
-        .slice(0, 3)
-        .map(r => ({ type: 'recent' as const, label: r.label, id: r.id, mediaType: r.mediaType }))
-      return [...filteredRecent, ...liveSuggestions]
-    }
-
-    // Empty query: recent + trending
-    const recent = recentSearches.slice(0, 5).map(r => ({ type: 'recent' as const, label: r.label, id: r.id, mediaType: r.mediaType }))
-    const trending = TRENDING_KEYWORDS
-      .filter(t => !recentSearches.slice(0, 5).some(r => r.label === t))
-      .slice(0, 5)
-      .map(t => ({ type: 'trending' as const, label: t }))
-    return [...recent, ...trending]
-  }, [query, recentSearches, liveSuggestions])
 
   const saveRecentSearch = (label: string, id?: number, mediaType?: string) => {
     const trimmed = label.trim()

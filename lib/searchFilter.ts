@@ -238,7 +238,7 @@ export function filterRankSearchResults<T extends object>(
     const item = value as unknown as SearchRecord;
     return (
       item.id != null &&
-      !blockedMovieIds.includes(String(item.id)) &&
+      !(item.media_type === 'movie' && blockedMovieIds.includes(String(item.id))) &&
       (item.media_type === 'movie' || item.media_type === 'tv')
     );
   });

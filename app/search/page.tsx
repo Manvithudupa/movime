@@ -7,7 +7,7 @@ import Navbar from '@/components/Navbar';
 import SearchAutocomplete from '@/components/SearchAutocomplete';
 import Image from '@/components/ProxyImage';
 import Link from 'next/link';
-import { fetchByGenre, fetchGenres, TMDB_IMAGE_BASE_URL, filterAdultContent, blockedMovieIds } from '@/lib/utils';
+import { fetchByGenre, fetchGenres, TMDB_IMAGE_BASE_URL, filterAdultContent, isBlockedMovieId } from '@/lib/utils';
 import { searchWithFallback } from '@/lib/searchFilter';
 import type { ContentItem, Genre } from '@/lib/types';
 import { useWatchlistStore } from '@/lib/store';
@@ -174,7 +174,7 @@ function SearchPageContent() {
 
   const filterGenreResults = useCallback((results: any[] = []) => {
     const filtered = genreType === 'movie'
-      ? results.filter((item: any) => !blockedMovieIds.includes(item.id.toString()))
+      ? results.filter((item: any) => !isBlockedMovieId(item.id, 'movie'))
       : results;
     return filterAdultContent(filtered, false) as ContentItem[];
   }, [genreType]);

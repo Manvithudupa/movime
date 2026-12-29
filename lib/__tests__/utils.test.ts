@@ -5,6 +5,7 @@ import {
   formatRuntime,
   filterAdultContent,
   fetchNetflixContent,
+  isBlockedMovieId,
   getLocalStorage,
   setLocalStorage,
 } from '../utils'
@@ -101,6 +102,16 @@ describe('fetchNetflixContent', () => {
     expect(data.results[1]).toMatchObject({ id: 200, media_type: 'tv' })
     expect(data.results.filter((item: { media_type?: string }) => item.media_type === 'movie')).toHaveLength(10)
     expect(data.results.filter((item: { media_type?: string }) => item.media_type === 'tv')).toHaveLength(10)
+  })
+})
+
+describe('isBlockedMovieId', () => {
+  it('blocks listed movie ids but never TV ids', () => {
+    expect(isBlockedMovieId('106862', 'movie')).toBe(true)
+    expect(isBlockedMovieId('106862')).toBe(true)
+    expect(isBlockedMovieId('106862', 'tv')).toBe(false)
+    expect(isBlockedMovieId('123', 'movie')).toBe(false)
+    expect(isBlockedMovieId(null, 'movie')).toBe(false)
   })
 })
 

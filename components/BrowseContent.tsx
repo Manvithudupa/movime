@@ -12,7 +12,7 @@ import {
   fetchGenres,
   getLocalWatchLater,
   setLocalStorage,
-  blockedMovieIds,
+  isBlockedMovieId,
   filterAdultContent
 } from '@/lib/utils';
 import type { ContentItem, Genre } from '@/lib/types';
@@ -46,7 +46,7 @@ const CATEGORY_CONFIG: Record<BrowseCategory, {
 }> = {
   movies: { fetch: fetchMovies, filterBlocked: true },
   tv: { fetch: fetchTVShows, filterBlocked: false },
-  anime: { fetch: fetchAnimeContent, filterBlocked: true },
+  anime: { fetch: fetchAnimeContent, filterBlocked: false },
 };
 
 export default function BrowseContent({
@@ -107,7 +107,7 @@ export default function BrowseContent({
 
   const filterResults = useCallback((results: any[] = []) => {
     const filtered = config.filterBlocked
-      ? results.filter((item: any) => !blockedMovieIds.includes(item.id.toString()))
+      ? results.filter((item: any) => !isBlockedMovieId(item.id, item.media_type))
       : results;
     return filterAdultContent(filtered, false) as ContentItem[];
   }, [config]);

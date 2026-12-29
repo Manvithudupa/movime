@@ -257,6 +257,77 @@ describe('continue watching store', () => {
     }
   })
 
+  it('removes a title by content_id and content_type and sends no episode params', async () => {
+    const fetchMock = vi.fn(async (_url: string) => ({ ok: true, status: 200, json: async () => ({ success: true }) }))
+    vi.stubGlobal('fetch', fetchMock)
+    try {
+      await useContinueWatchingStore.getState().upsert(
+        {
+          content_id: 1399,
+          content_type: 'tv',
+          title: 'Game of Thrones',
+          season_number: 1,
+          episode_number: 2,
+          progress_seconds: 60,
+          duration_seconds: 3000,
+          progress_percentage: 2,
+          is_completed: false,
+        },
+        false
+      )
+
+      const removed = await useContinueWatchingStore.getState().remove(1399, 'tv', true)
+      expect(removed).toBe(true)
+      expect(useContinueWatchingStore.getState().items).toEqual([])
+
+      const url = String(fetchMock.mock.calls[0][0])
+      expect(url).toContain('content_id=1399')
+      expect(url).toContain('content_type=tv')
+      expect(url).not.toContain('season_number')
+      expect(url).not.toContain('episode_number')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('restores the item and reports failure when the server delete fails', async () => {
+    const failures = [
+      vi.fn(async () => ({ ok: false, status: 500, json: async () => ({ error: 'fail' }) })),
+      vi.fn(async () => {
+        throw new Error('network down')
+      }),
+    ]
+
+    for (const fetchMock of failures) {
+      useContinueWatchingStore.getState().clear()
+      localStorage.clear()
+      vi.stubGlobal('fetch', fetchMock)
+      try {
+        await useContinueWatchingStore.getState().upsert(
+          {
+            content_id: 550,
+            content_type: 'movie',
+            title: 'Fight Club',
+            progress_seconds: 100,
+            duration_seconds: 1000,
+            progress_percentage: 10,
+            is_completed: false,
+          },
+          false
+        )
+
+        const removed = await useContinueWatchingStore.getState().remove(550, 'movie', true)
+        expect(removed).toBe(false)
+        const items = useContinueWatchingStore.getState().items
+        expect(items).toHaveLength(1)
+        expect(items[0].content_id).toBe(550)
+        expect(localStorage.getItem('continueWatching')).toContain('Fight Club')
+      } finally {
+        vi.unstubAllGlobals()
+      }
+    }
+  })
+
   it('loads the saved entry for the exact title instead of relying on the recent list', async () => {
     const savedRow = {
       id: 'row-old',

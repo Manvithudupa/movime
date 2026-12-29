@@ -104,6 +104,16 @@ describe('Unicode-aware search', () => {
 })
 
 describe('filterRankSearchResults', () => {
+  it('blocks listed movie ids but keeps TV shows with the same id', () => {
+    const results = [
+      item({ id: 106862, media_type: 'movie', title: 'Blocked Movie' }),
+      item({ id: 106862, media_type: 'tv', title: undefined, name: 'Blocked Movie' }),
+    ]
+    const ranked = filterRankSearchResults(results, 'blocked movie')
+    expect(ranked).toHaveLength(1)
+    expect(ranked[0].media_type).toBe('tv')
+  })
+
   it('keeps a directly named older title (Hilda Hurricane regression)', () => {
     const results = [
       item({

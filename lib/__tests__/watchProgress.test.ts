@@ -6,6 +6,7 @@ import {
   findSavedProgressForTarget,
   resolveTargetSeason,
   resolveTargetEpisode,
+  getNextEpisodeTarget,
   canPersistProgress,
 } from '../watchProgress'
 
@@ -170,5 +171,45 @@ describe('resolveTargetEpisode', () => {
         savedEntry: entry(),
       })
     ).toBe(1)
+  })
+})
+
+describe('getNextEpisodeTarget', () => {
+  const seasons = [
+    { season_number: 1, episode_count: 3 },
+    { season_number: 2, episode_count: 2 },
+  ]
+  const episodes = [{ episode_number: 1 }, { episode_number: 2 }, { episode_number: 3 }]
+
+  it('returns the next episode in the same season', () => {
+    expect(
+      getNextEpisodeTarget({ seasons, episodes, selectedSeason: 1, selectedEpisode: 2 })
+    ).toEqual({ seasonNumber: 1, episodeNumber: 3 })
+  })
+
+  it('moves to episode 1 of the next real season after the last episode', () => {
+    expect(
+      getNextEpisodeTarget({ seasons, episodes, selectedSeason: 1, selectedEpisode: 3 })
+    ).toEqual({ seasonNumber: 2, episodeNumber: 1 })
+  })
+
+  it('returns null at the end of the last season', () => {
+    expect(
+      getNextEpisodeTarget({
+        seasons,
+        episodes: [{ episode_number: 1 }, { episode_number: 2 }],
+        selectedSeason: 2,
+        selectedEpisode: 2,
+      })
+    ).toBeNull()
+  })
+
+  it('returns null when episodes are not loaded or the episode is unknown', () => {
+    expect(
+      getNextEpisodeTarget({ seasons, episodes: [], selectedSeason: 1, selectedEpisode: 1 })
+    ).toBeNull()
+    expect(
+      getNextEpisodeTarget({ seasons, episodes, selectedSeason: 1, selectedEpisode: 99 })
+    ).toBeNull()
   })
 })

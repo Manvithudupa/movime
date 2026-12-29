@@ -225,7 +225,7 @@ interface ContinueWatchingStore {
     contentType: 'movie' | 'tv'
   ) => Promise<SavedEntryLoadResult>
   upsert: (item: Partial<ContinueWatchingItem>, isSignedIn: boolean) => Promise<void>
-  remove: (contentId: number, contentType: string, isSignedIn: boolean, seasonNumber?: number, episodeNumber?: number) => Promise<void>
+  remove: (contentId: number, contentType: string, isSignedIn: boolean) => Promise<boolean>
   clear: () => void
   reset: () => void
 }
@@ -456,12 +456,13 @@ export const useContinueWatchingStore = create<ContinueWatchingStore>((set, get)
     }
   },
 
-  remove: async (contentId, contentType, isSignedIn, seasonNumber, episodeNumber) => {
-    const newItems = get().items.filter(i => 
-      !(i.content_id === contentId && 
-        i.content_type === contentType &&
-        (seasonNumber === undefined || i.season_number === seasonNumber) &&
-        (episodeNumber === undefined || i.episode_number === episodeNumber))
+  remove: async (contentId, contentType, isSignedIn) => {
+    const generation = continueWatchingGeneration
+    const removed = get().items.filter(
+      i => i.content_id === contentId && i.content_type === contentType
+    )
+    const newItems = get().items.filter(
+      i => !(i.content_id === contentId && i.content_type === contentType)
     )
     set({ items: newItems, count: newItems.length })
     // Persist to localStorage too — otherwise guests (who skip the server
@@ -469,16 +470,37 @@ export const useContinueWatchingStore = create<ContinueWatchingStore>((set, get)
     setLocalStorage('continueWatching', newItems)
 
     // Skip server sync for guests — localStorage is their store
-    if (!isSignedIn) return
+    if (!isSignedIn) return true
 
+    // There is one row per title, so delete by content id + type only.
     const params = new URLSearchParams({ content_id: String(contentId), content_type: contentType })
-    if (seasonNumber !== undefined) params.set('season_number', String(seasonNumber))
-    if (episodeNumber !== undefined) params.set('episode_number', String(episodeNumber))
+
+    const restoreRemoved = () => {
+      if (generation !== continueWatchingGeneration) return
+      const current = get().items
+      const restored = [
+        ...current,
+        ...removed.filter(
+          r => !current.some(
+            i => i.content_id === r.content_id && i.content_type === r.content_type
+          )
+        ),
+      ].sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime())
+      set({ items: restored, count: restored.length })
+      setLocalStorage('continueWatching', restored)
+    }
 
     try {
-      await fetch(`/api/continue-watching?${params}`, { method: 'DELETE' })
+      const response = await fetch(`/api/continue-watching?${params}`, { method: 'DELETE' })
+      if (!response.ok) {
+        restoreRemoved()
+        return false
+      }
+      return true
     } catch (error) {
       console.error('Error removing continue watching:', error)
+      restoreRemoved()
+      return false
     }
   },
 

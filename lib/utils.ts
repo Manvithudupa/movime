@@ -672,6 +672,16 @@ export const blockedMovieIds = [
   "4435", "205077", "304157", "474084", "14478", "421701", "960876"
 ];
 
+// TMDB reuses numeric ids across media types, so the movie block list must
+// never hide a TV show that happens to share the same id.
+export const isBlockedMovieId = (
+  id: number | string | null | undefined,
+  contentType?: string | null
+): boolean => {
+  if (id == null || contentType === 'tv') return false;
+  return blockedMovieIds.includes(String(id));
+};
+
 // Adult filter
 //
 // Keywords are split by how trustworthy they are as an adult signal. Words

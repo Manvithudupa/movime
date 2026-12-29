@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef, Suspense, useCallback, useMemo } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
+import { toast } from 'sonner';
 import Image from '@/components/ProxyImage';
 import Link from 'next/link';
 import { motion } from 'framer-motion';
@@ -15,7 +16,7 @@ import {
   fetchAmazonPrimeContent,
   getLocalWatchLater,
   setLocalStorage,
-  blockedMovieIds,
+  isBlockedMovieId,
   filterAdultContent
 } from '@/lib/utils';
 import { searchWithFallback } from '@/lib/searchFilter';
@@ -117,29 +118,27 @@ function HomePageContent() {
 
       const filteredMovies = filterAdultContent(
         moviesData.results?.filter(
-          (movie: any) => !blockedMovieIds.includes(movie.id.toString())
+          (movie: any) => !isBlockedMovieId(movie.id, movie.media_type)
         ) || [],
         false
       ) as ContentItem[];
 
       const filteredHollywood = filterAdultContent(
         hollywoodData.results?.filter(
-          (movie: any) => !blockedMovieIds.includes(movie.id.toString())
+          (movie: any) => !isBlockedMovieId(movie.id, movie.media_type)
         ) || [],
         false
       ) as ContentItem[];
 
       const filteredBollywood = filterAdultContent(
         bollywoodData.results?.filter(
-          (movie: any) => !blockedMovieIds.includes(movie.id.toString())
+          (movie: any) => !isBlockedMovieId(movie.id, movie.media_type)
         ) || [],
         false
       ) as ContentItem[];
 
       const filteredAnime = filterAdultContent(
-        animeData.results?.filter(
-          (item: any) => !blockedMovieIds.includes(item.id.toString())
-        ) || [],
+        animeData.results || [],
         false
       ) as ContentItem[];
 
@@ -150,14 +149,14 @@ function HomePageContent() {
 
       const filteredNetflix = filterAdultContent(
         netflixData.results?.filter(
-          (movie: any) => !blockedMovieIds.includes(movie.id.toString())
+          (item: any) => !isBlockedMovieId(item.id, item.media_type)
         ) || [],
         false
       ) as unknown as ContentItem[];
 
       const filteredAmazonPrime = filterAdultContent(
         amazonPrimeData.results?.filter(
-          (movie: any) => !blockedMovieIds.includes(movie.id.toString())
+          (movie: any) => !isBlockedMovieId(movie.id, movie.media_type)
         ) || [],
         false
       ) as ContentItem[];
@@ -361,7 +360,7 @@ function HomePageContent() {
 
       const filteredNewData = filterAdultContent(
         newData.results?.filter(
-          (item: any) => !blockedMovieIds.includes(item.id.toString())
+          (item: any) => !isBlockedMovieId(item.id, item.media_type)
         ) || [],
         false
       ) as ContentItem[];
@@ -559,16 +558,17 @@ function HomePageContent() {
 
                       {/* Dismiss button */}
                       <button
-                        onClick={(e) => {
+                        onClick={async (e) => {
                           e.preventDefault();
                           e.stopPropagation();
-                          removeContinueWatching(
-                            item.content_id, 
-                            item.content_type, 
-                            !!isSignedIn,
-                            item.season_number ?? undefined, 
-                            item.episode_number ?? undefined
+                          const removed = await removeContinueWatching(
+                            item.content_id,
+                            item.content_type,
+                            !!isSignedIn
                           );
+                          if (!removed) {
+                            toast.error('Failed to remove from continue watching. Please try again.');
+                          }
                         }}
                         className="absolute top-2 right-2 z-20 bg-black/60 hover:bg-black/80 backdrop-blur-sm rounded-full p-1.5 opacity-0 group-hover:opacity-100 transition-all duration-200"
                         title="Remove from continue watching"

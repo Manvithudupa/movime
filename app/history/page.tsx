@@ -155,7 +155,6 @@ export default function HistoryPage() {
   const { isSignedIn } = useAuth()
   const [loading, setLoading] = useState(true)
   const [filter, setFilter] = useState<HistoryFilter>('all')
-  const [showSearch] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
 
   const items = useContinueWatchingStore((s) => s.items)
@@ -184,14 +183,12 @@ export default function HistoryPage() {
   const handleRemove = async (item: ContinueWatchingItem) => {
     // Removes from the store, localStorage, and the server in one call, so the
     // home row's Continue Watching section stays in sync too.
-    await removeContinueWatching(
+    const removed = await removeContinueWatching(
       item.content_id,
       item.content_type,
-      !!isSignedIn,
-      item.season_number ?? undefined,
-      item.episode_number ?? undefined
+      !!isSignedIn
     )
-    setMessage('Removed from history')
+    setMessage(removed ? 'Removed from history' : 'Failed to remove from history. Please try again.')
     setTimeout(() => setMessage(null), 2500)
   }
 
@@ -221,7 +218,7 @@ export default function HistoryPage() {
     <div className="min-h-screen bg-black text-white">
       <Navbar
         currentView="history"
-        showSearch={showSearch}
+        showSearch={false}
         watchLaterCount={watchLaterCount}
         onViewChange={handleViewChange}
       />

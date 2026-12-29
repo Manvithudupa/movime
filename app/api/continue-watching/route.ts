@@ -300,8 +300,6 @@ export async function DELETE(request: NextRequest) {
     const { searchParams } = new URL(request.url)
     const contentId = searchParams.get('content_id')
     const contentType = searchParams.get('content_type')
-    const seasonNumber = searchParams.get('season_number')
-    const episodeNumber = searchParams.get('episode_number')
 
     if (!contentId || !contentType) {
       return NextResponse.json({ error: 'Missing required params' }, { status: 400 })
@@ -319,31 +317,13 @@ export async function DELETE(request: NextRequest) {
       return NextResponse.json({ error: 'Invalid content_id' }, { status: 400 })
     }
 
-    const numericSeason = seasonNumber != null ? parseInt(seasonNumber, 10) : undefined
-    const numericEpisode = episodeNumber != null ? parseInt(episodeNumber, 10) : undefined
-
-    if (
-      (numericSeason !== undefined && (!Number.isInteger(numericSeason) || numericSeason < 0)) ||
-      (numericEpisode !== undefined && (!Number.isInteger(numericEpisode) || numericEpisode < 0))
-    ) {
-      return NextResponse.json({ error: 'Invalid season_number or episode_number' }, { status: 400 })
-    }
-
-    let query = supabase
+    // There is one row per title, so delete by content_id and content_type.
+    const { error } = await supabase
       .from('continue_watching')
       .delete()
       .eq('user_id', user.id)
       .eq('content_id', numericContentId)
       .eq('content_type', contentType)
-
-    if (numericSeason !== undefined) {
-      query = query.eq('season_number', numericSeason)
-    }
-    if (numericEpisode !== undefined) {
-      query = query.eq('episode_number', numericEpisode)
-    }
-
-    const { error } = await query
 
     if (error) {
       console.error('Continue watching remove error:', error)

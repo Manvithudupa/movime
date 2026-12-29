@@ -209,10 +209,10 @@ export default function SettingsPage() {
                       onChange={(e) => setAutoPlay(e.target.checked)}
                       className="mr-3 w-4 h-4 text-white bg-black border-white/20 rounded focus:ring-white"
                     />
-                    <span className="text-sm font-medium">Auto-play next episode</span>
+                    <span className="text-sm font-medium">Show Next episode button</span>
                   </label>
                   <p className="text-sm text-gray-400 mt-1 ml-7">
-                    Automatically play the next episode for TV shows
+                    Show a Next episode button for TV shows. Episodes never switch automatically.
                   </p>
                 </div>
               </div>

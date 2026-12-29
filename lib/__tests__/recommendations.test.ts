@@ -25,6 +25,16 @@ const movieSeed = {
 }
 
 describe('rankRecommendations', () => {
+  it('blocks listed movie ids but keeps TV candidates with the same id', () => {
+    const candidates = [
+      { id: 106862, title: 'Blocked Movie', media_type: 'movie', genre_ids: [28], original_language: 'en', poster_path: '/b.jpg' },
+      { id: 106862, name: 'Blocked Show', media_type: 'tv', genre_ids: [28], original_language: 'en', poster_path: '/t.jpg' },
+    ]
+    const ranked = rankRecommendations(movieSeed, 'movie', candidates)
+    expect(ranked).toHaveLength(1)
+    expect(ranked[0].media_type).toBe('tv')
+  })
+
   it('removes the current title, blocked, adult and posterless items and ranks genre/language', () => {
     const candidates = [
       { id: 603, title: 'Some Other Cut', media_type: 'movie', genre_ids: [28], original_language: 'en', poster_path: '/x.jpg' },

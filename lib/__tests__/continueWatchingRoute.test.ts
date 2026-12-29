@@ -20,7 +20,7 @@ vi.mock('@/lib/requestGuard', () => ({
   isSameOrigin: mocks.isSameOrigin,
 }))
 
-import { GET, POST } from '../../app/api/continue-watching/route'
+import { GET, POST, DELETE } from '../../app/api/continue-watching/route'
 
 interface FakeRow {
   id: string
@@ -352,5 +352,28 @@ describe('POST /api/continue-watching', () => {
 
     expect(response.status).toBe(200)
     expect(calls.some((call) => call.method === 'insert')).toBe(true)
+  })
+})
+
+describe('DELETE /api/continue-watching', () => {
+  it('deletes by content_id and content_type only, ignoring episode params', async () => {
+    const { supabase, calls } = makeSupabase()
+    mocks.createClient.mockResolvedValue(supabase)
+
+    const response = await DELETE(
+      new NextRequest(
+        'http://localhost/api/continue-watching?content_id=1399&content_type=tv&season_number=1&episode_number=2',
+        { method: 'DELETE' }
+      )
+    )
+
+    expect(response.status).toBe(200)
+    expect(calls).toContainEqual({ method: 'delete', args: [] })
+    expect(calls).toContainEqual({ method: 'eq', args: ['content_id', 1399] })
+    expect(calls).toContainEqual({ method: 'eq', args: ['content_type', 'tv'] })
+    expect(calls.some((call) =>
+      call.method === 'eq' &&
+      (call.args[0] === 'season_number' || call.args[0] === 'episode_number')
+    )).toBe(false)
   })
 })

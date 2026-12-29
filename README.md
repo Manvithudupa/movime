@@ -32,7 +32,7 @@
 - **🏠 Anime Hero Banner** — Dedicated anime hero carousel with trailers, genre chips, and watchlist controls
 - **🔍 Smart Search** — Typo-tolerant full-text search (fallback queries + cached popular/top-rated pool + Damerau-Levenshtein ranking + "Showing results for X"), Unicode-aware matching, live autocomplete sharing the same pipeline, recent searches, trending suggestions, sorting (popularity/rating/year/title), and adult content filtering
 - **🔖 Watch Later** — Save content with status tracking (Watching, Completed, Plan to Watch, Dropped), synced across devices via Supabase
-- **⚙️ Cross-Device Settings** — Preferred source, default quality, and auto-play preferences sync across devices via Supabase (guests still use localStorage)
+- **⚙️ Cross-Device Settings** — Preferred source, default quality, and the Next episode button preference sync across devices via Supabase (guests still use localStorage)
 - **⏯️ Continue Watching** — Auto-resume playback from where you left off with progress persistence. The **PLAY** button on a detail page resumes the last episode you were on, and the watch page keeps `season`/`episode` in the URL so refreshing or sharing a link returns to the exact episode instead of restarting at S1E1
 - **👤 User Accounts** — Supabase-powered authentication with profile management (avatar, bio, anime character picker)
 - **📱 Progressive Web App** — Installable on mobile and desktop with offline service worker
@@ -109,7 +109,7 @@ A design pass tightened the interface into a strict black-and-white system. Veri
 | `/details?id=&type=` | Content detail page with poster, info, watchlist management, season/episode browser, recommendations |
 | `/watch?id=&type=` | Watch page with iframe-based video player and manual source selector |
 | `/search` | Search with genre browsing (genre chips, Movies/TV toggle), sorting (relevance, popularity, rating, year, title), and infinite scroll. Legacy `/genres` and `/genre/[id]` URLs redirect here |
-| `/settings` | User preferences (preferred source, default quality, auto-play, data management) |
+| `/settings` | User preferences (preferred source, default quality, Next episode button, data management) |
 | `/profile` | User profile management with anime character picker (requires authentication) |
 | `/watchlist` | Full watchlist page with status filtering (Watching, Completed, Plan to Watch, Dropped) |
 | `/history` | Watch history page, most recently watched first, with type/completed filtering and per-title removal |
@@ -138,7 +138,7 @@ A design pass tightened the interface into a strict black-and-white system. Veri
 | `/api/watchlist` | DELETE | Remove item from watchlist |
 | `/api/continue-watching` | GET/POST/DELETE | Fetch (optional `?limit=`, default 20, max 200), upsert, or remove continue-watching progress — backs both the Continue Watching row and `/history` |
 | `/api/user/profile` | GET/PUT | Fetch or update user profile |
-| `/api/user/settings` | GET/PUT | Fetch or save cross-device playback settings (preferred source, quality, auto-play) |
+| `/api/user/settings` | GET/PUT | Fetch or save cross-device playback settings (preferred source, quality, Next episode button) |
 | `/api/user/data` | DELETE | Clear the signed-in user's watchlist and watch history, with `?scope=watchlist|history` to narrow it — backs “Clear Watch Later” and “Clear All Data” (rate-limited) |
 | `/api/user/delete` | DELETE | Delete the signed-in user's account and data (rate-limited) |
 | `/api/tmdb/[...slug]` | GET | Server-side TMDB proxy — injects the API key and caches responses (rate-limited) |

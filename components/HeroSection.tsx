@@ -7,7 +7,7 @@ import {
   fetchMovies,
   fetchContentDetails,
   formatRuntime,
-  blockedMovieIds,
+  isBlockedMovieId,
   filterAdultContent
 } from '@/lib/utils';
 import type { ContentItem, Movie } from '@/lib/types';
@@ -52,7 +52,7 @@ export default function HeroSection({ onWatchNow, onMoreDetails, onAddToWatchLat
         
         if (moviesResponse.results && moviesResponse.results.length > 0) {
           const topMovies = moviesResponse.results
-            .filter((movie: any) => !blockedMovieIds.includes(movie.id.toString()))
+            .filter((movie: any) => !isBlockedMovieId(movie.id, movie.media_type))
             .slice(0, 6);
           const movieDetailsPromises = topMovies.map((movie: Record<string, any>) => fetchContentDetails(movie.id.toString(), 'movie'));
           

@@ -1,7 +1,6 @@
 'use client';
 
 import React, { useState, useEffect, Suspense, useRef, useCallback, useMemo } from 'react';
-import { toast } from 'sonner';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { getViewPath } from '@/lib/routes';
 import Image from '@/components/ProxyImage';
@@ -14,7 +13,7 @@ import {
   TMDB_IMAGE_BASE_URL
 } from '@/lib/utils';
 import { loadRecommendations } from '@/lib/recommendations';
-import { canPersistProgress, findSavedProgressForTarget, resolveTargetEpisode, resolveTargetSeason, type ProgressLoadStatus } from '@/lib/watchProgress';
+import { canPersistProgress, findSavedProgressForTarget, getNextEpisodeTarget, resolveTargetEpisode, resolveTargetSeason, type ProgressLoadStatus } from '@/lib/watchProgress';
 import { fetchSettings } from '@/lib/settings';
 import { availableSources } from '@/lib/sources';
 import type { Movie, TVShow, Season } from '@/lib/types';
@@ -332,37 +331,18 @@ function WatchPageContent() {
     );
   };
 
-  // Called when the current movie/episode crosses the completion threshold.
-  // With the autoPlay setting enabled, TV shows advance to the next episode
-  // (or the next season when the current one ends).
-  const handleEpisodeCompleted = useCallback(() => {
-    if (!autoPlay || contentType !== 'tv') return;
-
-    const episodes = seasonData?.episodes || [];
-    const sorted = [...episodes].sort((a, b) => a.episode_number - b.episode_number);
-    const currentIndex = sorted.findIndex((e: any) => e.episode_number === selectedEpisode);
-    const nextEpisode = currentIndex >= 0 ? sorted[currentIndex + 1] : undefined;
-
-    if (nextEpisode) {
-      toast(`Auto-playing next episode: ${nextEpisode.name || `Episode ${nextEpisode.episode_number}`}`, {
-        duration: 3000,
-      });
-      setSelectedEpisode(nextEpisode.episode_number);
-      return;
-    }
-
-    // Last episode of the season — jump to the first available later season.
-    const seasons = (content as any)?.seasons?.filter((s: any) => s.season_number > 0) || [];
-    const nextSeason = seasons
-      .filter((s: any) => s.season_number > selectedSeason)
-      .sort((a: any, b: any) => a.season_number - b.season_number)[0];
-
-    if (nextSeason) {
-      toast(`Auto-playing Season ${nextSeason.season_number}`, { duration: 3000 });
-      setSelectedSeason(nextSeason.season_number);
-      setSelectedEpisode(1);
-    }
-  }, [autoPlay, contentType, seasonData, selectedEpisode, selectedSeason, content]);
+  // Target for the manual "Next episode" button. Episodes never switch
+  // automatically because the page-open timer cannot know if the video is
+  // paused.
+  const nextEpisodeTarget = useMemo(() => {
+    if (contentType !== 'tv' || !content) return null;
+    return getNextEpisodeTarget({
+      seasons: (content as any).seasons || [],
+      episodes: seasonData?.episodes || [],
+      selectedSeason,
+      selectedEpisode,
+    });
+  }, [contentType, content, seasonData, selectedSeason, selectedEpisode]);
 
   const savedProgressEntry = findSavedProgressForTarget(
     savedEntryForTitle ? [savedEntryForTitle] : [],
@@ -440,7 +420,22 @@ function WatchPageContent() {
               S{selectedSeason} · E{selectedEpisode}
             </span>
           )}
-          <div className="ml-auto flex items-center">
+          <div className="ml-auto flex items-center gap-2">
+            {contentType === 'tv' && autoPlay && tvTargetReady && nextEpisodeTarget && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedSeason(nextEpisodeTarget.seasonNumber);
+                  setSelectedEpisode(nextEpisodeTarget.episodeNumber);
+                }}
+                className="px-3 py-1.5 bg-white text-black text-xs font-bold rounded-md hover:bg-gray-100 transition-colors whitespace-nowrap flex items-center gap-1"
+              >
+                Next episode
+                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
+                </svg>
+              </button>
+            )}
             <ShareButton
               title={`${contentTitle} - Movime`}
               text={`Check out ${contentTitle} on Movime`}
@@ -569,7 +564,6 @@ function WatchPageContent() {
         selectedEpisode={selectedEpisode}
         isSignedIn={isSignedIn}
         upsertContinueWatching={upsertContinueWatching}
-        onEpisodeCompleted={handleEpisodeCompleted}
         authLoading={authLoading}
         progressLoadStatus={savedLoadStatus}
         targetReady={tvTargetReady}
@@ -827,7 +821,6 @@ function SaveProgress({
   selectedEpisode,
   isSignedIn,
   upsertContinueWatching,
-  onEpisodeCompleted,
   authLoading,
   progressLoadStatus,
   targetReady,
@@ -842,7 +835,6 @@ function SaveProgress({
   selectedEpisode: number;
   isSignedIn: boolean;
   upsertContinueWatching: (item: Record<string, any>, isSignedIn: boolean) => Promise<void>;
-  onEpisodeCompleted: () => void;
   authLoading: boolean;
   progressLoadStatus: ProgressLoadStatus;
   targetReady: boolean;
@@ -889,19 +881,19 @@ function SaveProgress({
   const latest = useRef({
     contentId, contentType, content, contentTitle, seasonData,
     selectedSeason, selectedEpisode, isSignedIn, upsertContinueWatching,
-    onEpisodeCompleted, progressReady, targetReady, durationSeconds,
+    progressReady, targetReady, durationSeconds,
   });
   latest.current = {
     contentId, contentType, content, contentTitle, seasonData,
     selectedSeason, selectedEpisode, isSignedIn, upsertContinueWatching,
-    onEpisodeCompleted, progressReady, targetReady, durationSeconds,
+    progressReady, targetReady, durationSeconds,
   };
 
-  const saveProgress = useCallback((allowAdvance = true) => {
+  const saveProgress = useCallback(() => {
     const {
       contentId: cId, contentType: cType, content: c, contentTitle: cTitle, seasonData: sData,
       selectedSeason: sSeason, selectedEpisode: sEpisode, isSignedIn: signedIn,
-      upsertContinueWatching: upsert, onEpisodeCompleted: onCompleted,
+      upsertContinueWatching: upsert,
       progressReady: isProgressReady, targetReady: isReady, durationSeconds: duration,
     } = latest.current;
 
@@ -923,7 +915,6 @@ function SaveProgress({
 
     if (completed && !completedRef.current) {
       completedRef.current = true;
-      if (allowAdvance) onCompleted();
     }
 
     const episode = cType === 'tv'
@@ -1019,8 +1010,8 @@ function SaveProgress({
     return () => {
       clearInterval(interval);
       document.removeEventListener('visibilitychange', handleVisibility);
-      // Final save so progress up to navigation is persisted (no auto-advance
-      // while the page is tearing down). Never saves before initialization.
+      // Final save so progress up to navigation is persisted. Never saves
+      // before initialization.
       const now = Date.now();
       if (
         document.visibilityState === 'visible' &&
@@ -1030,7 +1021,7 @@ function SaveProgress({
       ) {
         watchedSecondsRef.current += (now - lastTickRef.current) / 1000;
       }
-      saveProgress(false);
+      saveProgress();
     };
   }, [saveProgress]);
 
