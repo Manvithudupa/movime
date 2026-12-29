@@ -6,6 +6,7 @@ const VIEW_REDIRECTS: Record<string, string> = {
   movies: '/movies',
   tv: '/tv',
   anime: '/anime',
+  search: '/search',
 }
 
 export async function middleware(request: NextRequest) {

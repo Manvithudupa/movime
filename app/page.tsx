@@ -19,7 +19,6 @@ import {
   isBlockedMovieId,
   filterAdultContent
 } from '@/lib/utils';
-import { searchWithFallback } from '@/lib/searchFilter';
 import type { ContentItem } from '@/lib/types';
 import { useAuth } from '@/components/AuthProvider';
 import { useWatchlistStore, useContinueWatchingStore, type WatchlistItem } from '@/lib/store';
@@ -42,13 +41,8 @@ function HomePageContent() {
   const [animeContent, setAnimeContent] = useState<ContentItem[]>([]);
   const [netflixContent, setNetflixContent] = useState<ContentItem[]>([]);
   const [amazonPrimeContent, setAmazonPrimeContent] = useState<ContentItem[]>([]);
-  const [searchResults, setSearchResults] = useState<ContentItem[]>([]);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [searchCorrection, setSearchCorrection] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [selectedGenre, setSelectedGenre] = useState('all');
-  const [selectedYear, setSelectedYear] = useState('all');
   const [hollywoodPage, setHollywoodPage] = useState(1);
   const [bollywoodPage, setBollywoodPage] = useState(1);
   const [netflixPage, setNetflixPage] = useState(1);
@@ -64,8 +58,6 @@ function HomePageContent() {
   
   // Ref to track if we're loading more content
   const isLoadingMoreRef = useRef(false);
-  // Guards against older search responses overwriting newer ones or clearing loading.
-  const searchRequestRef = useRef(0);
 
   useEffect(() => {
     loadContent();
@@ -78,22 +70,6 @@ function HomePageContent() {
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'instant' });
   }, [currentView]);
-
-  useEffect(() => {
-    const query = searchQuery.trim();
-    setSearchCorrection(null);
-    if (!query) {
-      searchRequestRef.current++;
-      setSearchResults([]);
-      setLoading(false);
-      return;
-    }
-    const timer = setTimeout(() => {
-      handleSearch();
-    }, 500);
-    return () => clearTimeout(timer);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchQuery]);
 
   const loadContent = async () => {
     setLoading(true);
@@ -375,33 +351,6 @@ function HomePageContent() {
     }
   };
 
-  const handleSearch = async () => {
-    const query = searchQuery.trim();
-    const requestId = ++searchRequestRef.current;
-    if (!query) {
-      setSearchResults([]);
-      setSearchCorrection(null);
-      setLoading(false);
-      return;
-    }
-
-    setLoading(true);
-    try {
-      // Same shared typo-tolerant search pipeline as /search and autocomplete.
-      const { results, correction } = await searchWithFallback(query);
-      if (requestId !== searchRequestRef.current) return;
-      setSearchResults(results as unknown as ContentItem[]);
-      setSearchCorrection(correction);
-    } catch (error) {
-      if (requestId !== searchRequestRef.current) return;
-      console.error('Error searching:', error);
-      setSearchResults([]);
-      setSearchCorrection(null);
-    } finally {
-      if (requestId === searchRequestRef.current) setLoading(false);
-    }
-  };
-
   const handleHeroWatchNow = (movie: ContentItem) => {
     // Derive the media type the same way the details handler does — hardcoding
     // 'movie' would send a TV title to the movie endpoint ("Content Not Found").
@@ -415,38 +364,15 @@ function HomePageContent() {
   };
 
   const filteredContent = useMemo(() => {
-    let content: (ContentItem | any)[] = [];
-    
     if (currentView === 'home') {
-      content = [...movies, ...tvShows];
-    } else if (currentView === 'hollywood') {
-      content = hollywoodMovies;
-    } else if (currentView === 'bollywood') {
-      content = bollywoodMovies;
-    } else if (currentView === 'netflix') {
-      content = netflixContent;
-    } else if (currentView === 'amazonprime') {
-      content = amazonPrimeContent;
-    } else if (currentView === 'search') {
-      content = searchResults;
+      return [...movies, ...tvShows];
     }
-
-    // Apply filters
-    if (selectedGenre !== 'all') {
-      content = content.filter((item: any) => 
-        item.genre_ids?.includes(parseInt(selectedGenre))
-      );
-    }
-
-    if (selectedYear !== 'all') {
-      content = content.filter((item: any) => {
-        const year = new Date(item.release_date || item.first_air_date || '').getFullYear();
-        return year.toString() === selectedYear;
-      });
-    }
-
-    return content;
-  }, [currentView, movies, tvShows, hollywoodMovies, bollywoodMovies, netflixContent, amazonPrimeContent, searchResults, selectedGenre, selectedYear]);
+    if (currentView === 'hollywood') return hollywoodMovies;
+    if (currentView === 'bollywood') return bollywoodMovies;
+    if (currentView === 'netflix') return netflixContent;
+    if (currentView === 'amazonprime') return amazonPrimeContent;
+    return [];
+  }, [currentView, movies, tvShows, hollywoodMovies, bollywoodMovies, netflixContent, amazonPrimeContent]);
 
   const mainClassName = currentView === 'home'
     ? 'pb-8 pt-2'
@@ -466,12 +392,6 @@ function HomePageContent() {
         watchLaterCount={watchLater.length}
         onViewChange={(view) => {
           setCurrentView(view);
-          if (view !== 'search') {
-            setSearchQuery('');
-          }
-          // Reset filters when changing views
-          setSelectedGenre('all');
-          setSelectedYear('all');
         }}
       />
 
@@ -606,16 +526,12 @@ function HomePageContent() {
           {/* Filters */}
           {currentView !== 'home' && (
             <div className="mb-8 space-y-4">
-              
-              
-              {currentView !== 'search' && (
-                <div className="text-xs text-gray-500 flex items-center space-x-1">
-                  <svg className="w-3 h-3" fill="currentColor" viewBox="0 0 20 20">
-                    <path fillRule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clipRule="evenodd" />
-                  </svg>
-                  <span>Content is filtered for appropriate audiences. Search for specific content to view all results.</span>
-                </div>
-              )}
+              <div className="text-xs text-gray-500 flex items-center space-x-1">
+                <svg className="w-3 h-3" fill="currentColor" viewBox="0 0 20 20">
+                  <path fillRule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clipRule="evenodd" />
+                </svg>
+                <span>Content is filtered for appropriate audiences. Search for specific content to view all results.</span>
+              </div>
             </div>
           )}
           
@@ -722,13 +638,7 @@ function HomePageContent() {
                   {currentView === 'bollywood' && 'Bollywood Movies'}
                   {currentView === 'netflix' && 'Netflix Content'}
                   {currentView === 'amazonprime' && 'Amazon Prime Video'}
-                  {currentView === 'search' && `Results for "${searchQuery}"`}
                 </h2>
-                {currentView === 'search' && searchCorrection && (
-                  <p className="text-sm text-gray-400 mt-1">
-                    Showing results for &ldquo;{searchCorrection}&rdquo;
-                  </p>
-                )}
               </div>
               
               {/* Content grid */}
@@ -738,9 +648,11 @@ function HomePageContent() {
                 animate={{ opacity: 1 }}
                 transition={{ duration: 0.2, staggerChildren: 0.05 }}
               >
-                {filteredContent.map((item) => (
+                {filteredContent.map((item) => {
+                  const keyed = item as ContentItem & { type?: string; content_type?: string }
+                  return (
                   <motion.div
-                    key={`${item.id}-${item.type || item.media_type || item.content_type || 'unknown'}`}
+                    key={`${item.id}-${keyed.type || item.media_type || keyed.content_type || 'unknown'}`}
                     initial={{ opacity: 0, y: 20 }}
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ duration: 0.2 }}
@@ -751,10 +663,11 @@ function HomePageContent() {
                       isInWatchLater={isInWatchLater} 
                     />
                   </motion.div>
-                ))}
+                  )
+                })}
               </motion.div>
 
-              {(currentView === 'hollywood' || currentView === 'bollywood' || currentView === 'netflix' || currentView === 'amazonprime') && filteredContent.length > 0 && (
+              {filteredContent.length > 0 && (
                 <div className="flex justify-center mt-8">
                   <button
                     onClick={() => loadMoreContent(currentView)}
@@ -779,9 +692,7 @@ function HomePageContent() {
               
               {filteredContent.length === 0 && (
                 <div className="text-center py-20">
-                  <p className="text-gray-400 text-lg">
-                    {currentView === 'search' ? 'No results found' : 'No content available'}
-                  </p>
+                  <p className="text-gray-400 text-lg">No content available</p>
                 </div>
               )}
             </>

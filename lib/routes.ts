@@ -2,8 +2,8 @@
 // onViewChange handler.
 //
 // Views that now have their own dedicated pages route directly to them.
-// The remaining legacy views (hollywood, bollywood, netflix, amazonprime,
-// search) are still rendered on the home page via the ?view= query param.
+// The remaining legacy views (hollywood, bollywood, netflix, amazonprime)
+// are still rendered on the home page via the ?view= query param.
 export const VIEW_ROUTES: Record<string, string> = {
   home: '/',
   movies: '/movies',
