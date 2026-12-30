@@ -172,11 +172,11 @@ Embeds are rendered without iframe sandboxing because these providers refuse to 
 | Source | Domain | Type |
 |--------|--------|------|
 | CinemaOS | cinemaos.in | Movie/TV |
-| VidNest | vidnest.fun | Movie/TV |
-| MappleTV | mapple.rip | Movie/TV |
+| VidRock | vidrock.net | Movie/TV |
+| VidFast | vidfast.vc | Movie/TV |
 | VidLink | vidlink.pro | Movie/TV |
-| VidZee | player.vidzee.wtf | Movie/TV |
-| FilmU | embed.filmu.in | Movie/TV |
+| Vidly | vidly.pro | Movie/TV |
+| Cinezo | player.cinezo.live | Movie/TV |
 | VidRift | embed.vidrift.net | Movie/TV |
 
 ### Anime Streaming Providers (server-side)

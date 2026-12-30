@@ -22,17 +22,17 @@ describe('getVideoUrl', () => {
   })
 
   it('appends the quality hint to URLs that already have a query string', () => {
-    expect(getVideoUrl('VidNest', '123', 'movie', undefined, undefined, '1080p')).toBe(
-      'https://vidnest.fun/movie/123?server=gama&quality=1080p'
+    expect(getVideoUrl('CinemaOS', '123', 'tv', 2, 5, '1080p')).toBe(
+      'https://cinemaos.in/watch/tv/123?season=2&episode=5&quality=1080p'
     )
   })
 
   it('skips the quality hint for auto or missing quality', () => {
-    expect(getVideoUrl('VidNest', '123', 'movie', undefined, undefined, 'auto')).toBe(
-      'https://vidnest.fun/movie/123?server=gama'
+    expect(getVideoUrl('CinemaOS', '123', 'tv', 2, 5, 'auto')).toBe(
+      'https://cinemaos.in/watch/tv/123?season=2&episode=5'
     )
-    expect(getVideoUrl('VidNest', '123', 'movie')).toBe(
-      'https://vidnest.fun/movie/123?server=gama'
+    expect(getVideoUrl('CinemaOS', '123', 'tv', 2, 5)).toBe(
+      'https://cinemaos.in/watch/tv/123?season=2&episode=5'
     )
   })
 
@@ -42,8 +42,17 @@ describe('getVideoUrl', () => {
     )
   })
 
-  it('builds the FilmU movie URL', () => {
-    expect(getVideoUrl('filmu', '123', 'movie')).toBe('https://embed.filmu.in/movie/123')
+  it('builds the verified replacement source URLs', () => {
+    expect(getVideoUrl('vidrock', '123', 'movie')).toBe('https://vidrock.net/movie/123')
+    expect(getVideoUrl('vidfast', '123', 'tv', 2, 5)).toBe('https://vidfast.vc/tv/123/2/5')
+    expect(getVideoUrl('vidly', '123', 'movie')).toBe('https://vidly.pro/movie/123')
+    expect(getVideoUrl('cinezo', '123', 'tv', 2, 5)).toBe(
+      'https://player.cinezo.live/embed/tv/123/2/5'
+    )
+  })
+
+  it('builds the VidRock TV URL', () => {
+    expect(getVideoUrl('vidrock', '1399', 'tv', 1, 2)).toBe('https://vidrock.net/tv/1399/1/2')
   })
 
   it('builds the VidRift TV URL with autoplay', () => {
@@ -56,20 +65,6 @@ describe('getVideoUrl', () => {
     expect(getVideoUrl('does-not-exist', '123', 'movie')).toBe('')
   })
 
-  it('keeps the MappleTV theme colour encoded and puts quality in the query string', () => {
-    const movieUrl = getVideoUrl('MappleTV', '603', 'movie', undefined, undefined, '1080p')
-    const tvUrl = getVideoUrl('MappleTV', '1399', 'tv', 1, 2, '720p')
-
-    for (const url of [movieUrl, tvUrl]) {
-      expect(url).not.toContain('#')
-      expect(url).toContain('theme=%239900ff')
-      expect(url).toContain('?') // query string survived
-      const parsed = new URL(url)
-      expect(parsed.hash).toBe('')
-      expect(parsed.searchParams.get('theme')).toBe('#9900ff')
-      expect(parsed.searchParams.get('quality')).toBe(movieUrl === url ? '1080p' : '720p')
-    }
-  })
 })
 
 describe('fetchNetflixContent', () => {

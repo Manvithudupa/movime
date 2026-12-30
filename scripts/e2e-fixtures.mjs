@@ -174,7 +174,7 @@ for (const { route, check, expect } of ROUTES) {
       url.includes('youtube.com') || url.includes('fonts.g') ||
       // Third-party video embeds are unreachable in CI — abort fast instead
       // of letting the iframes hang page load.
-      /(cinemaos|vidnest|mapple|vidlink|vidzee|filmu|vidrift)/.test(url)
+      /(cinemaos|vidrock|vidfast|vidlink|vidly|cinezo|vidrift)/.test(url)
     ) {
       req.abort()
     } else {

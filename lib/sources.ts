@@ -1,12 +1,20 @@
-// Verified working embed providers (re-audited November 14, 2026).
+// Verified working embed providers (re-audited December 30, 2026).
 //
-// Only sources that rendered a playable movie (TMDB 550) and TV episode
-// (TMDB 1399 S1E1) inside a cross-origin iframe are kept. Removed in this
-// audit because they no longer work: VidSrcRIP/SBS/ME/NL/PM/SU (dead or
-// rotated domains; vidsrc.su has no TV servers), VidEasy (shut down), VidFast
-// and CineSrc (stuck loading), P-Stream (CSP frame-ancestors 'self'), and
-// Spenflix (its new host serves a bot challenge instead of a player).
-// FilmU and VidRift were added in the follow-up pass. VidSpark was removed in
+// Only sources that loaded a playable movie (TMDB 550) and TV episode
+// (TMDB 1399 S1E1) inside a cross-origin iframe are kept.
+//
+// Removed in the December 30, 2026 audit:
+// - VidNest: redirected to a new domain and failed to render a player.
+// - MappleTV: showed a Cloudflare block page instead of the player.
+// - VidZee: player stayed at 0:00 and never loaded a stream.
+// - FilmU: redirected to Vidly, which showed a Cloudflare block page.
+// Added in the same audit: VidRock, VidFast, Vidly, and Cinezo.
+//
+// Earlier audit (November 14, 2026): removed VidSrcRIP/SBS/ME/NL/PM/SU (dead
+// or rotated domains; vidsrc.su has no TV servers), VidEasy (shut down),
+// CineSrc (stuck loading), P-Stream (CSP frame-ancestors 'self'), and
+// Spenflix (its new host serves a bot challenge instead of a player). VidFast
+// was removed then but works again at vidfast.vc. VidSpark was removed in
 // December 2026 because its domain (vidspark.to) no longer resolves.
 //
 // Earlier removals (Aug 2026): MoviesAPI, GoDrive, EmbedSU, Hexa, VidSrcXyz,
@@ -30,28 +38,25 @@ export const availableSources = [
         }
     },
     {
-        id: 'VidNest',
-        name: 'VidNest',
+        id: 'vidrock',
+        name: 'VidRock',
         isFrench: false,
         playerType: 'embed',
         urls: {
-            // Movie playback needs server=gama; the TV route 404s with that
-            // param, so it is left off there.
-            movie: 'https://vidnest.fun/movie/{id}?server=gama',
-            tv: 'https://vidnest.fun/tv/{id}/{season}/{episode}'
+            // verified Dec 30, 2026: movie and TV both play inside an iframe
+            movie: 'https://vidrock.net/movie/{id}',
+            tv: 'https://vidrock.net/tv/{id}/{season}/{episode}'
         }
     },
     {
-        id: 'MappleTV',
-        name: 'MappleTV',
+        id: 'vidfast',
+        name: 'VidFast',
         isFrench: false,
         playerType: 'embed',
         urls: {
-            // file-1 domain (mapple.rip) kept as verified. The theme colour's
-            // '#' MUST be percent-encoded (%23) or it starts a URL fragment
-            // and the query string (including the quality param) is lost.
-            movie: 'https://mapple.rip/watch/movie/{id}?autoPlay=true&theme=%239900ff',
-            tv: 'https://mapple.rip/watch/tv/{id}-{season}-{episode}?nextButton=true&autoPlay=true&theme=%239900ff'
+            // verified Dec 30, 2026: movie and TV both load and play in an iframe
+            movie: 'https://vidfast.vc/movie/{id}',
+            tv: 'https://vidfast.vc/tv/{id}/{season}/{episode}'
         }
     },
     {
@@ -66,24 +71,26 @@ export const availableSources = [
         }
     },
     {
-        id: 'vidzee',
-        name: 'VidZee',
+        id: 'vidly',
+        name: 'Vidly',
         isFrench: false,
         playerType: 'embed',
         urls: {
-            movie: 'https://player.vidzee.wtf/embed/movie/{id}',
-            tv: 'https://player.vidzee.wtf/embed/tv/{id}/{season}/{episode}'
+            // verified Dec 30, 2026: player works inside an iframe (it blocks
+            // direct top-level opening with an "embed only" notice)
+            movie: 'https://vidly.pro/movie/{id}',
+            tv: 'https://vidly.pro/tv/{id}/{season}/{episode}'
         }
     },
     {
-        id: 'filmu',
-        name: 'FilmU',
+        id: 'cinezo',
+        name: 'Cinezo',
         isFrench: false,
         playerType: 'embed',
         urls: {
-            // verified Nov 2026: movie and episode both render a real <video>
-            movie: 'https://embed.filmu.in/movie/{id}',
-            tv: 'https://embed.filmu.in/tv/{id}/{season}/{episode}'
+            // verified Dec 30, 2026: movie and TV both play inside an iframe
+            movie: 'https://player.cinezo.live/embed/movie/{id}',
+            tv: 'https://player.cinezo.live/embed/tv/{id}/{season}/{episode}'
         }
     },
     {
@@ -98,7 +105,7 @@ export const availableSources = [
         }
     },
 
-    // ── Removed in the November 2026 audit ────────────────────────────────
-    // VidSrc family, VidEasy, VidFast, CineSrc, P-Stream, and Spenflix — see
-    // the header comment for why each was dropped.
+    // ── Removed in earlier audits ─────────────────────────────────────────
+    // VidSrc family, VidEasy, CineSrc, P-Stream, Spenflix, VidNest, MappleTV,
+    // VidZee, and FilmU — see the header comment for why each was dropped.
 ];

@@ -168,7 +168,7 @@ A design pass tightened the interface into a strict black-and-white system. Veri
 
 ### Streaming Providers (iframe embed)
 
-The platform aggregates from **7 verified embed providers**: CinemaOS, VidNest, MappleTV, VidLink, VidZee, FilmU, and VidRift. Dead or unembeddable providers are removed rather than shipped broken (VidSpark was removed in December 2026 after its domain stopped resolving).
+The platform aggregates from **7 verified embed providers**: CinemaOS, VidRock, VidFast, VidLink, Vidly, Cinezo, and VidRift. Dead or unembeddable providers are removed rather than shipped broken (VidNest, MappleTV, VidZee, and FilmU were removed in the December 2026 audit; VidSpark was removed after its domain stopped resolving).
 
 ---
 
