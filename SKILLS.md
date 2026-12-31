@@ -165,7 +165,7 @@ This document catalogs every technology, tool, library, and skill used in the Mo
 
 ## 🔌 Streaming Sources (lib/sources.ts)
 
-**7 verified embed providers** for movies and TV shows (dead or unembeddable providers are removed — see `lib/sources.ts`):
+**18 verified embed providers** for movies and TV shows (dead or unembeddable providers are removed — see `lib/sources.ts`):
 
 Embeds are rendered without iframe sandboxing because these providers refuse to play when sandboxed. Users switch sources manually from the watch page.
 
@@ -178,6 +178,17 @@ Embeds are rendered without iframe sandboxing because these providers refuse to 
 | Vidly | vidly.pro | Movie/TV |
 | Cinezo | player.cinezo.live | Movie/TV |
 | VidRift | embed.vidrift.net | Movie/TV |
+| Vidy | www.vidy.st | Movie/TV |
+| VidCine | player.vidcine.net | Movie/TV |
+| ZoryvaX | zoryva.me | Movie/TV |
+| Viduki | www.viduki.net | Movie/TV |
+| Vidora | vidora.ac | Movie/TV |
+| CineSRC | cinesrc.st | Movie/TV |
+| VidNest | vidnest.org | Movie/TV |
+| frameXTV | framextv.app | Movie/TV |
+| VidFast.in | vidfast.in | Movie/TV (VidFast mirror) |
+| VidFast.xyz | vidfast.xyz | Movie/TV (VidFast mirror) |
+| VidRock.to | vidrock.to | Movie/TV (VidRock mirror) |
 
 ### Anime Streaming Providers (server-side)
 

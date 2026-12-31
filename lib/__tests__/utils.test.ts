@@ -55,6 +55,53 @@ describe('getVideoUrl', () => {
     expect(getVideoUrl('vidrock', '1399', 'tv', 1, 2)).toBe('https://vidrock.net/tv/1399/1/2')
   })
 
+  it('builds URLs for the December 31 sources', () => {
+    expect(getVideoUrl('vidy', '123', 'movie')).toBe('https://www.vidy.st/movie/123')
+    expect(getVideoUrl('vidy', '123', 'tv', 2, 5)).toBe('https://www.vidy.st/tv/123/2/5')
+    expect(getVideoUrl('vidcine', '123', 'movie')).toBe(
+      'https://player.vidcine.net/embed/movie/123'
+    )
+    expect(getVideoUrl('vidcine', '123', 'tv', 2, 5)).toBe(
+      'https://player.vidcine.net/embed/tv/123/2/5'
+    )
+    expect(getVideoUrl('zoryvax', '123', 'movie')).toBe('https://zoryva.me/embed/movie/123')
+    expect(getVideoUrl('zoryvax', '123', 'tv', 2, 5)).toBe(
+      'https://zoryva.me/embed/tv/123/2/5'
+    )
+    expect(getVideoUrl('viduki', '123', 'movie')).toBe('https://www.viduki.net/1/movie/123')
+    expect(getVideoUrl('viduki', '123', 'tv', 2, 5)).toBe(
+      'https://www.viduki.net/1/tv/123/2/5'
+    )
+    expect(getVideoUrl('vidora', '123', 'movie')).toBe('https://vidora.ac/movie/123')
+    expect(getVideoUrl('vidora', '123', 'tv', 2, 5)).toBe('https://vidora.ac/tv/123/2/5')
+    expect(getVideoUrl('cinesrc', '123', 'movie')).toBe('https://cinesrc.st/embed/movie/123')
+    expect(getVideoUrl('cinesrc', '123', 'tv', 2, 5)).toBe(
+      'https://cinesrc.st/embed/tv/123?s=2&e=5'
+    )
+    expect(getVideoUrl('vidnest', '123', 'movie')).toBe('https://vidnest.org/movie/123')
+    expect(getVideoUrl('vidnest', '123', 'tv', 2, 5)).toBe(
+      'https://vidnest.org/tv/123/2/5'
+    )
+    expect(getVideoUrl('framextv', '123', 'movie')).toBe(
+      'https://framextv.app/embed/123?autoplay=1'
+    )
+    expect(getVideoUrl('framextv', '123', 'tv', 2, 5)).toBe(
+      'https://framextv.app/embed/123/2/5?autoplay=1'
+    )
+    expect(getVideoUrl('vidfastin', '123', 'tv', 2, 5)).toBe(
+      'https://vidfast.in/tv/123/2/5'
+    )
+    expect(getVideoUrl('vidfastxyz', '123', 'movie')).toBe(
+      'https://vidfast.xyz/movie/123'
+    )
+    expect(getVideoUrl('vidrockto', '123', 'movie')).toBe(
+      'https://vidrock.to/embed/movie/123'
+    )
+    expect(getVideoUrl('vidrockto', '123', 'tv', 2, 5)).toBe(
+      'https://vidrock.to/embed/tv/123/2/5'
+    )
+  })
+
   it('builds the VidRift TV URL with autoplay', () => {
     expect(getVideoUrl('vidrift', '123', 'tv', 2, 5)).toBe(
       'https://embed.vidrift.net/embed/tv/123/2/5?autoplay=1'
